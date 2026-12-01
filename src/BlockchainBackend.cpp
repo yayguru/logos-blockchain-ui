@@ -4475,7 +4475,7 @@ QVariantMap BlockchainBackend::backupLezAccount(QString destinationPath)
 
 // ---- windows.16: accounts, receive, about ------------------------------------
 
-static const char* const kUiBuild = "0.4.0-windows.2-rc";
+static const char* const kUiBuild = "0.4.0-windows.2";
 static const char* const kModuleMin = "0.4.0-windows.1";
 
 QVariantMap BlockchainBackend::createAccount(QString title)
