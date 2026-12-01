@@ -134,6 +134,8 @@ public slots:
     QVariantMap setAccountLabel(QString address, QString label) override;
     QVariantMap qrMatrix(QString text) override;
     QVariantMap aboutInfo() override;
+    QVariantMap checkForUpdate() override;
+    QVariantMap startUpdate() override;
     QVariantMap pendingAccountsInfo() override;
     // Folder of the current user config (where keystore.yaml lives).
     [[nodiscard]] QString configDir() const;
@@ -454,6 +456,11 @@ private:
     // TODO(logos-co/logos-liblogos#219): only reached for the PID behind the
     // CPU/memory tiles.
     static const QString MODULES_STATE_MODULE_NAME;
+    // One-click update helpers.
+    QString updaterScriptPath() const;
+    QString basecampUserDir() const;
+    QString stagedUpdaterScript(QString* error) const;
+    bool m_updateCheckRunning = false;
 };
 
 #endif // BLOCKCHAIN_BACKEND_H

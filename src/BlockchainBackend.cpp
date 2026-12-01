@@ -1481,7 +1481,9 @@ QVariantMap BlockchainBackend::claimLeaderRewards()
     return reply;
 }
 
-// Consensus time info as JSON: { slot_duration_ms, genesis_time_unix_ms,
+// Consensus time info as JSON: { genesis_time, current_slot, current_epoch,
+// era_timings: { "<first epoch>": { slot_duration_ms, slots_per_epoch } } };
+// modules before 0.4.0 gave { slot_duration_ms, genesis_time_unix_ms,
 // current_slot, current_epoch }. The node view pairs current_slot with the
 // chain tip's slot to show how far behind the head the chain is.
 QVariantMap BlockchainBackend::getTimeInfo()
@@ -4473,8 +4475,8 @@ QVariantMap BlockchainBackend::backupLezAccount(QString destinationPath)
 
 // ---- windows.16: accounts, receive, about ------------------------------------
 
-static const char* const kUiBuild = "0.3.5-windows.17";
-static const char* const kModuleMin = "0.3.4-windows.6";
+static const char* const kUiBuild = "0.4.0-windows.1-rc1";
+static const char* const kModuleMin = "0.4.0-windows.1";
 
 QVariantMap BlockchainBackend::createAccount(QString title)
 {
@@ -4607,6 +4609,176 @@ QVariantMap BlockchainBackend::aboutInfo()
         {QStringLiteral("keystore_present"), !nodeKeystorePath().isEmpty()},
     };
     return result::toVariantMap(LogosResult{true, v, QVariant()});
+}
+
+// ---- One-click update (0.4.0-windows.1+) ----
+//
+// The work is done by updater/Update-LogosBlockchain.ps1, shipped inside this
+// plugin: it checks the RSA signature of the release manifest against the
+// release key built into it, verifies every package's SHA-256 and root hash,
+// and only then asks Basecamp to close, swaps the packages in and starts
+// Basecamp again. Nothing here downloads or installs by itself.
+
+QString BlockchainBackend::updaterScriptPath() const
+{
+    if (m_modulePath.isEmpty())
+        return {};
+    const QString p = QDir(m_modulePath).filePath(QStringLiteral("qml/updater/Update-LogosBlockchain.ps1"));
+    return QFileInfo::exists(p) ? p : QString();
+}
+
+QString BlockchainBackend::basecampUserDir() const
+{
+    // plugins/blockchain_ui -> the Basecamp user directory (holds modules/ and plugins/).
+    const QString env = qEnvironmentVariable("LOGOS_USER_DIR");
+    if (!env.isEmpty())
+        return QDir::toNativeSeparators(QDir(env).absolutePath());
+    if (m_modulePath.isEmpty())
+        return {};
+    QDir d(m_modulePath);
+    if (!d.cdUp() || !d.cdUp())
+        return {};
+    return QDir::toNativeSeparators(d.absolutePath());
+}
+
+// The plugin folder is replaced during the update, so the script runs from a
+// private copy in the temp folder.
+QString BlockchainBackend::stagedUpdaterScript(QString* error) const
+{
+    const QString src = updaterScriptPath();
+    if (src.isEmpty()) {
+        *error = tr("The updater is missing from this installation (qml/updater). Reinstall the Blockchain UI once by hand.");
+        return {};
+    }
+    const QString dir = QDir(QDir::tempPath()).filePath(QStringLiteral("logos-blockchain-update"));
+    if (!QDir().mkpath(dir)) {
+        *error = tr("Could not create %1.").arg(QDir::toNativeSeparators(dir));
+        return {};
+    }
+    const QString dst = QDir(dir).filePath(QStringLiteral("Update-LogosBlockchain.ps1"));
+    QFile::remove(dst);
+    if (!QFile::copy(src, dst)) {
+        *error = tr("Could not copy the updater to %1.").arg(QDir::toNativeSeparators(dst));
+        return {};
+    }
+    return dst;
+}
+
+QVariantMap BlockchainBackend::checkForUpdate()
+{
+#ifndef Q_OS_WIN
+    QVariantMap st{{QStringLiteral("status"), QStringLiteral("error")},
+                   {QStringLiteral("error"), tr("The one-click update is for the Windows build.")}};
+    setUpdateState(st);
+    return result::toVariantMap(LogosResult{true, st, QVariant()});
+#else
+    if (m_updateCheckRunning)
+        return result::toVariantMap(LogosResult{true, updateState(), QVariant()});
+    QString error;
+    const QString script = stagedUpdaterScript(&error);
+    const QString userDir = basecampUserDir();
+    if (script.isEmpty() || userDir.isEmpty()) {
+        QVariantMap st{{QStringLiteral("status"), QStringLiteral("error")},
+                       {QStringLiteral("error"), error.isEmpty() ? tr("Could not find the Basecamp user directory.") : error}};
+        setUpdateState(st);
+        return result::toVariantMap(LogosResult{true, st, QVariant()});
+    }
+    m_updateCheckRunning = true;
+    setUpdateState(QVariantMap{{QStringLiteral("status"), QStringLiteral("checking")}});
+    auto* proc = new QProcess(this);
+    proc->setProcessChannelMode(QProcess::SeparateChannels);
+    connect(proc, &QProcess::finished, this, [this, proc](int code, QProcess::ExitStatus) {
+        m_updateCheckRunning = false;
+        const QByteArray out = proc->readAllStandardOutput();
+        proc->deleteLater();
+        QVariantMap st;
+        // The script prints one JSON line (the last non-empty one).
+        const QList<QByteArray> lines = out.split('\n');
+        for (auto it = lines.crbegin(); it != lines.crend(); ++it) {
+            const QByteArray l = it->trimmed();
+            if (l.startsWith('{')) {
+                st = QJsonDocument::fromJson(l).object().toVariantMap();
+                break;
+            }
+        }
+        if (st.isEmpty())
+            st = QVariantMap{{QStringLiteral("status"), QStringLiteral("error")},
+                             {QStringLiteral("error"), tr("The update check did not answer (exit %1).").arg(code)}};
+        setUpdateState(st);
+    });
+    connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError) {
+        if (proc->state() != QProcess::NotRunning)
+            return;
+        m_updateCheckRunning = false;
+        setUpdateState(QVariantMap{{QStringLiteral("status"), QStringLiteral("error")},
+                                   {QStringLiteral("error"), tr("Could not run PowerShell: %1").arg(proc->errorString())}});
+        proc->deleteLater();
+    });
+    proc->start(QStringLiteral("powershell.exe"),
+                {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
+                 QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),
+                 QStringLiteral("-File"), QDir::toNativeSeparators(script),
+                 QStringLiteral("-UserDir"), userDir, QStringLiteral("-CheckOnly")});
+    QTimer::singleShot(120000, proc, [proc]() { if (proc->state() != QProcess::NotRunning) proc->kill(); });
+    return result::toVariantMap(LogosResult{true, updateState(), QVariant()});
+#endif
+}
+
+QVariantMap BlockchainBackend::startUpdate()
+{
+#ifndef Q_OS_WIN
+    return result::toVariantMap(result::err(tr("The one-click update is for the Windows build.")));
+#else
+    QString error;
+    const QString script = stagedUpdaterScript(&error);
+    const QString userDir = basecampUserDir();
+    if (script.isEmpty())
+        return result::toVariantMap(result::err(error));
+    if (userDir.isEmpty())
+        return result::toVariantMap(result::err(tr("Could not find the Basecamp user directory.")));
+    // Its own console window, so the progress stays visible while Basecamp closes.
+    // Started through WMI (Win32_Process.Create) so it runs outside Basecamp's
+    // process tree and job object: closing Basecamp must not take the updater with it.
+    const QString appPid = QString::number(QCoreApplication::applicationPid());
+    const QString cmd = QStringLiteral("powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"%1\" -UserDir \"%2\" -BasecampPid %3 -Yes")
+                            .arg(QDir::toNativeSeparators(script), userDir, appPid);
+    qint64 pid = 0;
+    bool ok = false;
+    {
+        QProcess launcher;
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("LOGOS_BC_UPDATE_CMD"), cmd);
+        env.insert(QStringLiteral("LOGOS_BC_UPDATE_DIR"), QDir::toNativeSeparators(QDir::tempPath()));
+        launcher.setProcessEnvironment(env);
+        launcher.start(QStringLiteral("powershell.exe"),
+                       {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
+                        QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"), QStringLiteral("-Command"),
+                        QStringLiteral("$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $env:LOGOS_BC_UPDATE_CMD; CurrentDirectory = $env:LOGOS_BC_UPDATE_DIR }; "
+                                       "if ($r.ReturnValue -eq 0) { Write-Output $r.ProcessId; exit 0 } else { exit 1 }")});
+        if (launcher.waitForFinished(30000) && launcher.exitStatus() == QProcess::NormalExit && launcher.exitCode() == 0) {
+            pid = QString::fromLatin1(launcher.readAllStandardOutput()).trimmed().toLongLong();
+            ok = pid > 0;
+        } else if (launcher.state() != QProcess::NotRunning) {
+            launcher.kill();
+            launcher.waitForFinished(2000);
+        }
+    }
+    if (!ok)
+        ok = QProcess::startDetached(
+            QStringLiteral("powershell.exe"),
+            {QStringLiteral("-NoProfile"), QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),
+             QStringLiteral("-File"), QDir::toNativeSeparators(script),
+             QStringLiteral("-UserDir"), userDir,
+             QStringLiteral("-BasecampPid"), appPid,
+             QStringLiteral("-Yes")},
+            QDir::tempPath(), &pid);
+    if (!ok)
+        return result::toVariantMap(result::err(tr("Could not start the updater.")));
+    QVariantMap st = updateState();
+    st.insert(QStringLiteral("status"), QStringLiteral("started"));
+    setUpdateState(st);
+    return result::toVariantMap(LogosResult{true, QVariantMap{{QStringLiteral("pid"), pid}}, QVariant()});
+#endif
 }
 
 // ---- windows.17: accounts created while the node runs ----

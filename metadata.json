@@ -1,18 +1,21 @@
 {
   "name": "blockchain_ui",
   "display_name": "Blockchain",
-  "version": "0.3.5",
+  "version": "0.4.0",
   "type": "ui_qml",
   "category": "blockchain",
   "description": "Blockchain UI module for the Logos application",
   "main": "blockchain_ui_plugin",
   "icon": "src/icons/blockchain.png",
   "view": "qml/BlockchainView.qml",
-  "dependencies": [
-    "blockchain_module"
+  "dependencies": [{ "name": "blockchain_module", "version": ">=0.4.0" }],
+  "bootstrap_peers": [
+    "/ip4/65.109.51.37/udp/3000/quic-v1/p2p/12D3KooWFrouXfmrR4nsLMtE7wu15DoMJ6VtoUtHinREZCvbWHar",
+    "/ip4/65.109.51.37/udp/3001/quic-v1/p2p/12D3KooWJRGau8M1rjT7R5e4YYsgdFhsMX35nRDtMwCDjxQkXAHz",
+    "/ip4/65.109.51.37/udp/3002/quic-v1/p2p/12D3KooWQXJavMDTRscjauFSgVAB1VLB6Rzpy2uY5SU9Tk7927tb",
+    "/ip4/65.109.51.37/udp/50001/quic-v1/p2p/12D3KooWSQc7CcGtvWDPF1yCbBthFnQjprfCVHmfmNDUrSmqQsU1"
   ],
-  "bootstrap_peers": [],
-  "lez_channel_id": "0101010101010101010101010101010101010101010101010101010101010101",
+  "lez_channel_id": "0404040404040404040404040404040404040404040404040404040404040404",
   "nix": {
     "packages": {
       "build": [],

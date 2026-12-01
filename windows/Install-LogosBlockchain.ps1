@@ -3,7 +3,8 @@
   One-click setup of the Logos Blockchain node + UI (unofficial Windows build) in Logos Basecamp.
 
 .DESCRIPTION
-  1. Installs Logos Basecamp (official logos-co setup, sha256-pinned) if it is missing.
+  1. Installs Logos Basecamp 0.4.0 (official logos-co setup, sha256-pinned) if it is missing
+     or older (an older Basecamp is upgraded in place; user directories are kept).
   2. Downloads blockchain_module and blockchain_ui (.lgx, sha256-pinned) from the GitHub release.
   3. Unpacks them into a Basecamp user directory of their own, the same layout Basecamp's
      "Install Local Package" writes. Nothing is added to Basecamp's trusted keyring.
@@ -41,8 +42,9 @@ $Packages = @(
   @{ Name = 'blockchain_ui';     Kind = 'plugins'; Url = '@UI_URL@';     Sha256 = '@UI_SHA@' }
 )
 $Basecamp = @{
-  Url    = 'https://github.com/logos-co/logos-basecamp/releases/download/pre-release-4cea4bb-1433/logos-basecamp-0.4.0-rc.2-x86_64-setup.exe'
-  Sha256 = 'd3d7170ac39e714ab1d64e7a76c71af9aa79553f05c48171b556f4e4d13a8ee1'
+  Version = '0.4.0'
+  Url    = 'https://github.com/logos-co/logos-basecamp/releases/download/0.4.0/logos-basecamp-0.4.0-x86_64-setup.exe'
+  Sha256 = 'bee7012e944084a6172989200e7bfe1a13a89d5e31e84b22ef53b8d841f98f2c'
   Exe    = (Join-Path $env:LOCALAPPDATA 'Programs\LogosBasecamp\bin\LogosBasecamp.exe')
 }
 
@@ -71,14 +73,23 @@ Info ("Basecamp user directory: " + $UserDir)
 
 # ---- 1. Basecamp ----
 Step 'Logos Basecamp'
-if (Test-Path -LiteralPath $Basecamp.Exe) {
-  Info ("found " + $Basecamp.Exe)
+function BasecampVersion {
+  $k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Logos Basecamp'
+  $v = (Get-ItemProperty -LiteralPath $k -ErrorAction SilentlyContinue).DisplayVersion
+  if ($v) { return [string]$v } ; return ''
+}
+$have = BasecampVersion
+$needSetup = -not (Test-Path -LiteralPath $Basecamp.Exe) -or ($have -and $have -ne $Basecamp.Version)
+if (-not $needSetup) {
+  Info ("found {0} {1}" -f $Basecamp.Exe, $have)
 } elseif ($DryRun) {
-  Info 'not installed; a real run would install the official 0.4.0-rc.2 setup'
+  Info ("installed: '{0}'; a real run would install the official {1} setup" -f $have, $Basecamp.Version)
 } else {
+  $anyBc = @(Get-Process -Name LogosBasecamp -ErrorAction SilentlyContinue)
+  if ($anyBc.Count -gt 0) { Fail ("Basecamp {0} must be upgraded to {1}. Close Basecamp (File > Quit) and run the setup again." -f $have, $Basecamp.Version) 5 }
   $setup = Join-Path $work 'logos-basecamp-setup.exe'
   Fetch $Basecamp.Url $Basecamp.Sha256 $setup
-  Info 'running the official setup (silent)'
+  Info ("running the official {0} setup (silent)" -f $Basecamp.Version)
   $p = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
   if ($p.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $Basecamp.Exe)) { Fail ("Basecamp setup failed (exit {0}). Install it by hand from {1} and run this again." -f $p.ExitCode, $Basecamp.Url) 4 }
 }

@@ -254,11 +254,47 @@ Item {
             logos.watch(
                 root.backend.getTimeInfo(),
                 function(result) {
-                    d.timeInfoJson = result.success ? result.value : ""
+                    d.timeInfoJson = result.success ? d.withFlatTimings(result.value) : ""
                     d.readGenesis(d.timeInfoJson)
                 },
                 function(error) { d.timeInfoJson = "" }
             )
+        }
+
+        // Module 0.4.0 reports the genesis time as an RFC 3339 `genesis_time`
+        // and the slot duration per era, under `era_timings` keyed by each
+        // era's first epoch. The views read the flat `genesis_time_unix_ms` and
+        // `slot_duration_ms` of the modules before it, so add those: the slot
+        // duration is that of the era in force at `current_epoch`. A payload
+        // that already has them, or that can't be read, is passed on as it is.
+        function withFlatTimings(json) {
+            try {
+                const info = JSON.parse(json)
+                if (!info || typeof info !== "object")
+                    return json
+                if (info.genesis_time_unix_ms === undefined && info.genesis_time) {
+                    const genesis = Date.parse(info.genesis_time)
+                    if (!isNaN(genesis))
+                        info.genesis_time_unix_ms = genesis
+                }
+                if (info.slot_duration_ms === undefined && info.era_timings) {
+                    const epoch = Number(info.current_epoch)
+                    let inForce = -1
+                    for (const key in info.era_timings) {
+                        const first = Number(key)
+                        if (first <= epoch && first > inForce)
+                            inForce = first
+                    }
+                    const era = info.era_timings[String(inForce)]
+                    if (era) {
+                        info.slot_duration_ms = era.slot_duration_ms
+                        info.slots_per_epoch = era.slots_per_epoch
+                    }
+                }
+                return JSON.stringify(info)
+            } catch (e) {
+                return json
+            }
         }
 
         function readGenesis(json) {

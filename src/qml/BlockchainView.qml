@@ -135,6 +135,55 @@ Rectangle {
         duration: 12000
     }
 
+    // ---- One-click update: check once after start, offer it on top ----
+    Timer {
+        id: updateAutoCheck
+        interval: 20000
+        running: root.ready
+        repeat: false
+        onTriggered: if (aboutCard.updStatus === "idle") aboutCard.checkUpdate()
+    }
+
+    Rectangle {
+        id: updateBanner
+        objectName: "updateBanner"
+        property bool dismissed: false
+        z: 2
+        visible: !dismissed && aboutCard.updStatus === "available"
+        width: Math.min(680, root.width - 2 * Theme.spacing.xxlarge)
+        height: updateBannerRow.implicitHeight + 2 * Theme.spacing.small
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.top: parent.top
+        anchors.topMargin: Theme.spacing.small
+        radius: 6
+        color: Theme.palette.surfaceRecessed
+        border.color: Theme.palette.warning
+        border.width: 1
+
+        RowLayout {
+            id: updateBannerRow
+            anchors.fill: parent
+            anchors.margins: Theme.spacing.small
+            spacing: Theme.spacing.small
+            LogosText {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: qsTr("Update available: %1. One click installs it; Basecamp restarts and the node resumes by itself.").arg(aboutCard.upd.release || "")
+            }
+            LogosButton {
+                objectName: "bannerUpdateNowButton"
+                text: qsTr("Update now")
+                compact: true
+                onClicked: aboutCard.runUpdate()
+            }
+            LogosButton {
+                text: qsTr("Later")
+                compact: true
+                onClicked: updateBanner.dismissed = true
+            }
+        }
+    }
+
     ConfigUpgradeDialog {
         id: configUpgradeDialog
         objectName: "configUpgradeDialog"
@@ -1647,10 +1696,13 @@ Rectangle {
                 // user came for when the node is wedged.
                 LogosScrollView {
                     id: settingsScroll
-                    onVisibleChanged: if (visible && root.backend)
+                    onVisibleChanged: if (visible && root.backend) {
                         logos.watch(root.backend.aboutInfo(),
                             function(r) { if (r.success) aboutCard.info = r.value },
                             function(e) {})
+                        if (aboutCard.updStatus === "idle")
+                            aboutCard.checkUpdate()
+                    }
 
                     Column {
                     width: settingsScroll.availableWidth
@@ -1727,6 +1779,7 @@ Rectangle {
                     AboutCard {
                         id: aboutCard
                         width: settingsScroll.availableWidth
+                        backend: root.backend
                     }
                     }
                 }

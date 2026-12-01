@@ -1,0 +1,270 @@
+<#
+.SYNOPSIS
+  One-click update of the Logos Blockchain node + UI (unofficial Windows build) in Logos Basecamp.
+  Maintainer: OPDE. Started by the "Update now" button in the Blockchain app (Settings > About).
+
+.DESCRIPTION
+  1. Downloads the release manifest (logos-blockchain-update.json + .sig) of the latest GitHub
+     release of the Windows build and checks its RSA-3072 / SHA-256 signature against the release
+     key built into this script (the same key that signs the standalone node's updates).
+     A manifest that is not signed by that key is refused before anything is downloaded.
+  2. Compares the packages it lists with the installed ones (the package root hash in manifest.json).
+  3. Downloads the .lgx files, checks size + SHA-256 from the signed manifest and the root hash
+     inside each package, and unpacks them into the layout Basecamp itself installs.
+  4. Asks this Basecamp to close and waits until it and the node have exited (it never kills them).
+     Nothing is changed while Basecamp runs.
+  5. Swaps the packages in (the previous ones are kept under <user dir>\backups) and starts
+     Basecamp again with the same arguments. The module's "Resume after restart" then starts the
+     same single node again and re-arms mining if it was on.
+  Keys, wallets, node config and chain data are never read or touched.
+
+.PARAMETER UserDir      Basecamp user directory (the one holding modules\ and plugins\).
+.PARAMETER BasecampPid  Process id of the Basecamp that runs from UserDir (optional; found by command line otherwise).
+.PARAMETER CheckOnly    Print the verdict as one JSON line and exit (0 = up to date, 10 = update available, other = error).
+.PARAMETER ManifestUrl  Override the manifest location (must be https://github.com/yayguru/...).
+.PARAMETER ManifestFile Test only: read a local manifest (+ .sig beside it) instead; it must still carry the release signature.
+.PARAMETER Yes          Do not wait for Enter before closing Basecamp.
+#>
+[CmdletBinding()]
+param(
+  [Parameter(Mandatory = $true)][string]$UserDir,
+  [int]$BasecampPid = 0,
+  [switch]$CheckOnly,
+  [string]$ManifestUrl = 'https://github.com/yayguru/logos-blockchain-ui/releases/latest/download/logos-blockchain-update.json',
+  [string]$ManifestFile = '',
+  [switch]$Yes
+)
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$UpdaterVersion = 1
+$AppId = 'LogosBlockchainBasecamp'
+# Release key (RSA-3072, public part only). The private key never leaves the maintainer's build machine.
+$PubMod = 'e47a89cfe99ef87dce43d0200bfbe353a1ed1c691ea778abe25011ea2be39e8b2dcc5d2b917a871d63f65670bfb8ae67350a102924b777c0335dc476fe3f1a30c6c02a97cfb95920d67c0e529eaf2dec53e0a2ae742ab2db7494efdb3e8aa73ef772d9390a233452d4d21316b61e1f254560ce32057a13dcfdb642eabcb39c7dab2f94945e272b79bdb4633fce09dc3b851a8d175668d9d8cc40a8b6277ef7dcd9d5928ab08f88f3e9b804e31f796cb9beef2ade71d4a54f931b79ea8ace0bf7154a81a86224eac5ded46aab5b19ad316b5967aac6bcbf4af6c8ed92822a7c541d5ce231991c346c69f318b534f20aeffd401e9c9cbfc1c179076ec18ed28c92735ce97bf3de4a83c84afd87607c0c10c1fb303da7991ebfa59f5c4a6a72fddc9176dc32d080826213e48538c20c16ec4600af05cdd54c79ec17530cb585ed652b554e4d7a2c641937017d42db40e0b6b6c8c203f602c6cde13d1820cabbb92434cfe2631e8edb1b6aebff9b787dcde457e8cf0f435c1e93d856f17d714fb82b'
+$PubExp = '010001'
+$AllowedUrl = '^https://github\.com/yayguru/(logos-blockchain-ui|logos-blockchain-module)/releases/(latest/)?download/[A-Za-z0-9._/-]+$'
+$Kinds = @{ blockchain_module = 'modules'; blockchain_ui = 'plugins' }
+
+$UserDir = [IO.Path]::GetFullPath($UserDir.TrimEnd('\','/'))
+$StateDir = Join-Path $UserDir 'BlockchainUI'
+$LogFile = Join-Path $StateDir 'update.log'
+function Log([string]$s) {
+  try { New-Item -ItemType Directory -Force -Path $StateDir | Out-Null; Add-Content -LiteralPath $LogFile -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz') + '  ' + $s) -Encoding UTF8 } catch {}
+}
+function Say([string]$s, [string]$color = 'Gray') { if (-not $CheckOnly) { Write-Host $s -ForegroundColor $color }; Log $s }
+function Result($obj, [int]$code) {
+  if ($CheckOnly) { Write-Output ($obj | ConvertTo-Json -Compress -Depth 5) }
+  exit $code
+}
+function Fail([string]$msg, [int]$code = 2) {
+  Log ('ERROR ' + $msg)
+  if ($CheckOnly) { Result @{ status = 'error'; error = $msg; updater = $UpdaterVersion } $code }
+  Write-Host ''
+  Write-Host ('Update stopped: ' + $msg) -ForegroundColor Red
+  Write-Host 'Nothing was changed unless a step above says so. Press Enter to close.'
+  [void](Read-Host)
+  exit $code
+}
+function Hex2Bytes([string]$h) { $b = New-Object byte[] ($h.Length / 2); for ($i = 0; $i -lt $b.Length; $i++) { $b[$i] = [Convert]::ToByte($h.Substring($i * 2, 2), 16) }; $b }
+function Verify-Sig([byte[]]$data, [byte[]]$sig) {
+  $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider
+  $p = New-Object Security.Cryptography.RSAParameters
+  $p.Modulus = Hex2Bytes $PubMod; $p.Exponent = Hex2Bytes $PubExp
+  $rsa.ImportParameters($p)
+  try { $rsa.VerifyData($data, [Security.Cryptography.SHA256]::Create(), $sig) } catch { $false }
+}
+function Sha([string]$path) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLower() }
+function Fetch([string]$url, [string]$dest) {
+  if ($url -notmatch $AllowedUrl) { throw "refused download location $url" }
+  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  $wc = New-Object Net.WebClient
+  $wc.Headers.Add('User-Agent', 'LogosBlockchain-updater/' + $UpdaterVersion)
+  try { $wc.DownloadFile($url, $dest) } finally { $wc.Dispose() }
+}
+function Installed-Root([string]$name) {
+  $m = Join-Path (Join-Path (Join-Path $UserDir $Kinds[$name]) $name) 'manifest.json'
+  if (-not (Test-Path -LiteralPath $m)) { return '' }
+  try { return [string]((Get-Content -LiteralPath $m -Raw | ConvertFrom-Json).hashes.root) } catch { return '' }
+}
+
+if (-not (Test-Path -LiteralPath (Join-Path $UserDir 'plugins\blockchain_ui'))) { Fail "$UserDir has no plugins\blockchain_ui; this is not the Basecamp user directory of the Blockchain app." }
+$work = Join-Path $env:TEMP 'logos-blockchain-update'
+New-Item -ItemType Directory -Force -Path $work | Out-Null
+
+# ---- 1. signed manifest ----
+if (-not $CheckOnly) { Write-Host 'Logos Blockchain update (unofficial Windows build, maintainer OPDE)' -ForegroundColor Cyan }
+Log "start updater v$UpdaterVersion user dir $UserDir checkOnly=$CheckOnly"
+$mf = Join-Path $work 'manifest.json'; $sf = Join-Path $work 'manifest.sig'
+if ($ManifestFile) {
+  try { Copy-Item -LiteralPath $ManifestFile -Destination $mf -Force; Copy-Item -LiteralPath ($ManifestFile -replace '\.json$', '.sig') -Destination $sf -Force } catch { Fail ('could not read the manifest file: ' + $_.Exception.Message) 3 }
+} else {
+  try { Fetch $ManifestUrl $mf; Fetch ($ManifestUrl -replace '\.json$', '.sig') $sf } catch { Fail ('could not download the release manifest: ' + $_.Exception.Message) 3 }
+}
+$mb = [IO.File]::ReadAllBytes($mf)
+try { $sb = [Convert]::FromBase64String(([IO.File]::ReadAllText($sf)).Trim()) } catch { Fail 'the manifest signature is damaged' 4 }
+if (-not (Verify-Sig $mb $sb)) { Fail 'SIGNATURE CHECK FAILED: the release manifest is not signed by the release key. Update refused.' 4 }
+try { $m = ([Text.Encoding]::UTF8.GetString($mb)).TrimStart([char]0xFEFF) | ConvertFrom-Json } catch { Fail 'the manifest is not valid JSON' 4 }
+if ($m.app -ne $AppId -or -not $m.release -or -not $m.packages) { Fail 'the manifest has the wrong format' 4 }
+if ([int]$m.min_updater -gt $UpdaterVersion) { Fail ("release {0} needs a newer updater; install it once by hand from https://github.com/yayguru/logos-blockchain-ui/releases" -f $m.release) 4 }
+Say ("Signed release manifest OK: {0}" -f $m.release) 'Green'
+
+# ---- 2. compare ----
+$todo = @()
+foreach ($p in $m.packages) {
+  if (-not $Kinds.ContainsKey([string]$p.name)) { Fail ("manifest lists an unknown package {0}" -f $p.name) 4 }
+  if ([string]$p.sha256 -notmatch '^[0-9a-f]{64}$' -or [string]$p.root -notmatch '^[0-9a-f]{64}$') { Fail 'manifest has a bad checksum field' 4 }
+  if ([string]$p.url -notmatch $AllowedUrl) { Fail ("manifest points outside the release repositories: {0}" -f $p.url) 4 }
+  $have = Installed-Root $p.name
+  if ($have -ne [string]$p.root) { $todo += $p }
+}
+$info = @{ release = [string]$m.release; notes = [string]$m.notes; packages = @($todo | ForEach-Object { [string]$_.name + ' ' + [string]$_.version }); updater = $UpdaterVersion }
+if ($todo.Count -eq 0) {
+  $info.status = 'current'
+  Say ("Already up to date ({0})." -f $m.release) 'Green'
+  if ($CheckOnly) { Result $info 0 }
+  if ($Yes) { Start-Sleep -Seconds 5; exit 0 }
+  Write-Host 'Press Enter to close.'; [void](Read-Host); exit 0
+}
+if ($CheckOnly) { $info.status = 'available'; Result $info 10 }
+Say ("Update available: {0} ({1})" -f $m.release, (($todo | ForEach-Object { $_.name }) -join ', ')) 'Yellow'
+if ($m.notes) { Say ('  ' + $m.notes) }
+
+# ---- 3. download + verify + unpack ----
+$tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+if (-not (Test-Path -LiteralPath $tar)) { Fail 'tar.exe is missing (Windows 10 1803 or newer is required).' }
+$stage = Join-Path $work ('stage-' + ($m.release -replace '[^A-Za-z0-9._-]', '_'))
+if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $stage | Out-Null
+foreach ($p in $todo) {
+  $file = Join-Path $stage ($p.name + '.lgx')
+  Say ("Downloading {0} {1} ..." -f $p.name, $p.version)
+  try { Fetch $p.url $file } catch { Fail ("download failed for {0}: {1}" -f $p.name, $_.Exception.Message) 3 }
+  if ((Get-Item -LiteralPath $file).Length -ne [int64]$p.size) { Fail ("{0}: wrong size" -f $p.name) 5 }
+  $h = Sha $file
+  if ($h -ne [string]$p.sha256) { Fail ("{0}: SHA-256 mismatch (got {1})" -f $p.name, $h) 5 }
+  $x = Join-Path $stage $p.name
+  New-Item -ItemType Directory -Force -Path $x | Out-Null
+  & $tar -xzf $file -C $x
+  if ($LASTEXITCODE -ne 0) { Fail ("could not unpack {0}" -f $p.name) 5 }
+  $pm = Get-Content -LiteralPath (Join-Path $x 'manifest.json') -Raw | ConvertFrom-Json
+  if ($pm.name -ne $p.name) { Fail ("{0}: the package names {1}" -f $p.name, $pm.name) 5 }
+  if ([string]$pm.hashes.root -ne [string]$p.root) { Fail ("{0}: package root hash does not match the signed manifest" -f $p.name) 5 }
+  $variant = Join-Path $x 'variants\windows-x86_64'
+  if (-not (Test-Path -LiteralPath $variant)) { Fail ("{0} has no windows-x86_64 variant" -f $p.name) 5 }
+  # Installed layout, as Basecamp's own install writes it: variant files at the top + manifest, signature, assets.
+  $out = Join-Path $stage ($p.name + '.installed')
+  New-Item -ItemType Directory -Force -Path $out | Out-Null
+  Copy-Item -Path (Join-Path $variant '*') -Destination $out -Recurse -Force
+  Copy-Item -LiteralPath (Join-Path $x 'manifest.json'), (Join-Path $x 'manifest.sig') -Destination $out -Force
+  if (Test-Path -LiteralPath (Join-Path $x 'assets')) { Copy-Item -LiteralPath (Join-Path $x 'assets') -Destination $out -Recurse -Force }
+  Set-Content -LiteralPath (Join-Path $out 'variant') -Value 'windows-x86_64' -NoNewline -Encoding ASCII
+  Set-Content -LiteralPath (Join-Path $out '.lgpm-source') -Value ('file:///' + ($file -replace '\\', '/')) -NoNewline -Encoding ASCII
+  $p | Add-Member -NotePropertyName Staged -NotePropertyValue $out -Force
+  Say ("  {0} {1} verified (sha256 {2}..., root {3}...)" -f $p.name, $p.version, $h.Substring(0, 12), ([string]$p.root).Substring(0, 12)) 'Green'
+}
+
+# ---- 4. close this Basecamp (never kill) ----
+function Find-Basecamp {
+  $all = @(Get-CimInstance Win32_Process -Filter "Name='LogosBasecamp.exe'" -ErrorAction SilentlyContinue)
+  if ($all.Count -eq 0) { return @() }
+  if ($BasecampPid -gt 0) {
+    # The caller may be a UI host process: walk up to the Basecamp that started it.
+    $procs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+    $cur = $BasecampPid
+    for ($i = 0; $i -lt 8 -and $cur -gt 0; $i++) {
+      $hit = @($all | Where-Object { $_.ProcessId -eq $cur })
+      if ($hit.Count -gt 0) { return $hit }
+      $q = @($procs | Where-Object { $_.ProcessId -eq $cur })
+      if ($q.Count -eq 0) { break }
+      $cur = [int]$q[0].ParentProcessId
+    }
+  }
+  $ud = $UserDir.ToLower()
+  $mine = @($all | Where-Object { $_.CommandLine -and (($_.CommandLine -replace '/', '\').ToLower().Contains($ud)) })
+  if ($mine.Count -gt 0) { return $mine }
+  # Started without --user-dir: that Basecamp uses its default user directory, which may be this one.
+  return @($all | Where-Object { -not $_.CommandLine -or -not $_.CommandLine.Contains('--user-dir') })
+}
+function Children([int[]]$roots) {
+  $procs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+  $set = New-Object 'System.Collections.Generic.HashSet[int]'
+  foreach ($r in $roots) { [void]$set.Add($r) }
+  do {
+    $added = $false
+    foreach ($q in $procs) { if ($set.Contains([int]$q.ParentProcessId) -and -not $set.Contains([int]$q.ProcessId)) { [void]$set.Add([int]$q.ProcessId); $added = $true } }
+  } while ($added)
+  # Never wait for this updater itself (it may have been started from inside Basecamp).
+  [void]$set.Remove([int]$PID)
+  return @($set)
+}
+$bc = @(Find-Basecamp)
+$exe = ''; $args0 = ''
+if ($bc.Count -gt 0) {
+  $exe = $bc[0].ExecutablePath
+  $cl = [string]$bc[0].CommandLine
+  # The arguments after the executable, kept for the restart.
+  if ($cl.StartsWith('"')) { $args0 = $cl.Substring($cl.IndexOf('"', 1) + 1).Trim() } else { $i = $cl.IndexOf(' '); if ($i -gt 0) { $args0 = $cl.Substring($i + 1).Trim() } }
+  $tree = Children @($bc | ForEach-Object { [int]$_.ProcessId })
+  Say ''
+  Say 'Basecamp has to close for the update. The node stops cleanly with it and starts again afterwards.' 'Yellow'
+  if (-not $Yes) { Write-Host 'Press Enter to close Basecamp and install the update (or close this window to cancel).'; [void](Read-Host) }
+  foreach ($b in $bc) { try { [void](Get-Process -Id $b.ProcessId -ErrorAction Stop).CloseMainWindow() } catch {} }
+  Log ("asked Basecamp {0} to close; waiting for {1} processes" -f (($bc | ForEach-Object { $_.ProcessId }) -join ','), $tree.Count)
+  $deadline = (Get-Date).AddMinutes(10); $hinted = $false; $t0 = Get-Date
+  while ($true) {
+    $left = @($tree | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
+    if ($left.Count -eq 0) { break }
+    if ((Get-Date) -gt $deadline) { Fail 'Basecamp did not close within 10 minutes. Nothing was installed. Close it (File > Quit) and press the update button again.' 6 }
+    if (-not $hinted -and ((Get-Date) - $t0).TotalSeconds -gt 60) { Say 'Still waiting... if Basecamp is still open, close it yourself (File > Quit).' 'Yellow'; $hinted = $true }
+    Start-Sleep -Seconds 2
+  }
+  Say 'Basecamp and the node have exited.' 'Green'
+} else {
+  Say 'Basecamp is not running from this user directory; installing directly.'
+}
+if (@(Find-Basecamp).Count -gt 0) { Fail 'Basecamp is running again; nothing was installed.' 6 }
+
+# ---- 5. swap in ----
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$backupRoot = Join-Path $UserDir 'backups'
+$done = @()
+try {
+  foreach ($p in $todo) {
+    $dest = Join-Path (Join-Path $UserDir $Kinds[[string]$p.name]) $p.name
+    New-Item -ItemType Directory -Force -Path (Split-Path $dest) | Out-Null
+    $bak = ''
+    if (Test-Path -LiteralPath $dest) {
+      # Outside modules\ and plugins\: Basecamp would load a copy left in there.
+      $bak = Join-Path $backupRoot ("{0}-{1}" -f $p.name, $stamp)
+      New-Item -ItemType Directory -Force -Path $backupRoot | Out-Null
+      Move-Item -LiteralPath $dest -Destination $bak
+    }
+    $done += @{ dest = $dest; bak = $bak }
+    Copy-Item -LiteralPath $p.Staged -Destination $dest -Recurse
+    Say ("Installed {0} {1}" -f $p.name, $p.version) 'Green'
+  }
+} catch {
+  $err = $_.Exception.Message
+  foreach ($d in $done) {
+    try { if (Test-Path -LiteralPath $d.dest) { Remove-Item -LiteralPath $d.dest -Recurse -Force }; if ($d.bak) { Move-Item -LiteralPath $d.bak -Destination $d.dest } } catch {}
+  }
+  Fail ("install failed and was rolled back: " + $err) 7
+}
+# Keep the two newest backups of each package.
+foreach ($n in $Kinds.Keys) {
+  Get-ChildItem -LiteralPath $backupRoot -Directory -Filter ($n + '-*') -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -Skip 2 |
+    ForEach-Object { try { Remove-Item -LiteralPath $_.FullName -Recurse -Force } catch {} }
+}
+Log ("installed release {0}" -f $m.release)
+
+# ---- 6. start Basecamp again ----
+if (-not $exe) {
+  foreach ($c in @((Join-Path $env:LOCALAPPDATA 'Programs\LogosBasecamp\bin\LogosBasecamp.exe'), (Join-Path $env:LOCALAPPDATA 'Programs\Logos Basecamp\bin\LogosBasecamp.exe'))) { if (Test-Path -LiteralPath $c) { $exe = $c; break } }
+}
+if ($exe -and (Test-Path -LiteralPath $exe)) {
+  if ($args0) { Start-Process -FilePath $exe -ArgumentList $args0 -WorkingDirectory (Split-Path $exe) } else { Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) }
+  Say ("Basecamp started again. Open the Blockchain app: the node resumes by itself ({0})." -f $m.release) 'Green'
+} else {
+  Say 'Update installed. Start Basecamp yourself; the node resumes by itself.' 'Green'
+}
+Start-Sleep -Seconds 8
+exit 0

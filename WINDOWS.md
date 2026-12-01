@@ -13,15 +13,16 @@ You get the node, PoW mining, a wallet (transfer, LEZ bridge, inscriptions) and 
 
 | What | File to download | Where |
 |---|---|---|
-| Node (module) | `blockchain_module-0.3.4-windows-x86_64.lgx` | newest `v0.3.4-windows.N` on [module releases](https://github.com/yayguru/logos-blockchain-module/releases) |
-| App (UI) | `blockchain_ui-0.3.5-windows-x86_64.lgx` | newest `v0.3.5-windows.N` on [UI releases](https://github.com/yayguru/logos-blockchain-ui/releases) |
+| Node (module) | `blockchain_module-0.4.0-windows-x86_64.lgx` | newest `v0.4.0-windows.N` on [module releases](https://github.com/yayguru/logos-blockchain-module/releases) |
+| App (UI) | `blockchain_ui-0.4.0-windows-x86_64.lgx` | newest `v0.4.0-windows.N` on [UI releases](https://github.com/yayguru/logos-blockchain-ui/releases) |
 
-Each UI release says which module it needs. You also need **Logos Basecamp 0.4.0-rc.2** for Windows
-(`basecamp-setup.exe`, installs per user to `%LOCALAPPDATA%\Programs\LogosBasecamp`).
+Each UI release says which module it needs. You also need **Logos Basecamp 0.4.0** for Windows
+([`logos-basecamp-0.4.0-x86_64-setup.exe`](https://github.com/logos-co/logos-basecamp/releases/tag/0.4.0), installs per user to `%LOCALAPPDATA%\Programs\LogosBasecamp`).
+The 0.4.0 packages run the Logos testnet 0.4.0 node (needed for the network upgrade on 7 December 2026).
 Optional: check a download against the release's `SHA256SUMS`:
 
 ```powershell
-Get-FileHash .\blockchain_ui-0.3.5-windows-x86_64.lgx -Algorithm SHA256
+Get-FileHash .\blockchain_ui-0.4.0-windows-x86_64.lgx -Algorithm SHA256
 ```
 
 Needs about 3 GB of disk for the chain and about 1–1.3 GB of RAM while running.
@@ -92,6 +93,9 @@ Never share these files with anyone.
 
 ## 7. Updating to a new version
 
+**Since UI `v0.4.0-windows.1`: Settings → About → *Update now*** (see [One-click update](#one-click-update)).
+The manual way below still works and is needed once, to get from 0.3.x to 0.4.0.
+
 Your config, keystore and chain live in your node folder (e.g. `C:\LogosMiner\data`). Installing packages
 never touches them — but **back up `keystore.yaml` first anyway** (section 4).
 
@@ -120,10 +124,35 @@ never touches them — but **back up `keystore.yaml` first anyway** (section 4).
 | `os error 1314` in logs | Use module windows.2 or newer |
 | Memory slowly grows | Use module windows.2 or newer (leak fix) |
 
+## One-click update
+
+Since UI `v0.4.0-windows.1` the app updates itself. **Settings → About** shows the installed versions and
+checks the newest release when you open Settings (or press **Check for updates**). If there is a newer one,
+press **Update now**. That is the only click. What happens next:
+
+1. A small updater (`Update-LogosBlockchain.ps1`, shipped inside the UI package) downloads
+   `logos-blockchain-update.json` from the newest [UI release](https://github.com/yayguru/logos-blockchain-ui/releases/latest)
+   and checks its RSA signature against the key built into the updater. Anything not signed by the maintainer
+   is refused before a single file is touched.
+2. It downloads the new module and UI `.lgx` (only from `github.com/yayguru/...` release links) and checks size,
+   SHA-256 and the package's own root hash against the signed list.
+3. It asks Basecamp to close normally (like *File → Quit*; it waits, it never kills it). The module stops the
+   node cleanly on the way out.
+4. It moves the old packages to `<user dir>\backups\` (the last two are kept), puts the new ones where
+   Basecamp's **Reinstall** would, and starts Basecamp again with the same user directory.
+   If anything fails, the old packages are put back.
+5. *Resume after restart* starts the **same** node again (one node, same config, keys and chain) and turns mining
+   back on if it was on.
+
+Your node folder (config, `keystore.yaml`, chain) is never read or changed by the updater, and nothing is added to
+Basecamp's trusted-publisher list. Log: `<user dir>\BlockchainUI\update.log`.
+It needs *Resume after restart* to be on (the default) for the node to come back by itself; otherwise press
+**Start Node** after the restart.
+
 ## One-click installer
 
 `Install-LogosBlockchain.cmd` (inside `LogosBlockchain-installer-windows.zip` on the UI release, source in `windows/`):
-installs Basecamp 0.4.0-rc.2 if missing (pinned sha256), downloads both packages and checks their sha256,
+installs Basecamp 0.4.0 if it is missing or older (official setup, pinned sha256), downloads both packages and checks their sha256,
 puts them exactly where Basecamp's **Reinstall** would, backs up older copies to `<user dir>\backups\`,
 adds a *Logos Blockchain* desktop shortcut and starts Basecamp. Close Basecamp first.
 It never creates keys and never touches Basecamp's trusted-publisher list.

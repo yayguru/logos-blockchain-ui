@@ -12,8 +12,8 @@
     # (excludeSystems) is merged.
     logos-module-builder.url = "github:logos-co/logos-module-builder/feat/systems-opt-out";
     nix-bundle-lgx.url = "github:logos-co/nix-bundle-lgx";
-    # Windows-enabled build of blockchain_module 0.3.4 (Windows fork, see its WINDOWS.md).
-    blockchain_module.url = "github:yayguru/logos-blockchain-module/windows-x86_64";
+    # Windows-enabled build of blockchain_module 0.4.0 (Windows fork, see its WINDOWS.md).
+    blockchain_module.url = "github:yayguru/logos-blockchain-module/windows-0.4.0";
     # TODO(logos-co/logos-liblogos#219): here only to sample the node module's
     # CPU and memory. liblogos measures both already but exposes them to hosts
     # alone, so this app resolves the PID through modules_state and samples it

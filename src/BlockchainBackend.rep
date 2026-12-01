@@ -268,6 +268,15 @@ class BlockchainBackend
     SLOT(QVariantMap qrMatrix(QString text))
     // { ui_version, build, module_min, config_path, keystore_present }.
     SLOT(QVariantMap aboutInfo())
+    // One-click update (windows 0.4.0+). The check runs the bundled, signature-
+    // checking updater script with -CheckOnly in the background and publishes
+    // its verdict here: { status: idle|checking|current|available|error|started,
+    //   release, notes, packages: ["name version"], error }.
+    PROP(QVariantMap updateState READONLY)
+    SLOT(QVariantMap checkForUpdate())
+    // Opens the updater in its own window: it verifies the signed release,
+    // asks this Basecamp to close, installs, and starts Basecamp again.
+    SLOT(QVariantMap startUpdate())
     // windows.17: accounts made while the node runs, until the node tracks them
     // (its next start). Transfers to them are read off the block stream.
     //   -> { lib_slot, accounts: [{ public_key, created_ms, received_lepta, first_slot }] }
