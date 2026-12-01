@@ -17,7 +17,7 @@ You get the node, PoW mining, a wallet (transfer, LEZ bridge, inscriptions) and 
 | App (UI) | `blockchain_ui-0.4.0-windows-x86_64.lgx` | newest `v0.4.0-windows.N` on [UI releases](https://github.com/yayguru/logos-blockchain-ui/releases) |
 
 Each UI release says which module it needs. You also need **Logos Basecamp 0.4.0** for Windows
-([`logos-basecamp-0.4.0-x86_64-setup.exe`](https://github.com/logos-co/logos-basecamp/releases/tag/0.4.0), installs per user to `%LOCALAPPDATA%\Programs\LogosBasecamp`).
+([`logos-basecamp-0.4.0-x86_64-setup.exe`](https://github.com/logos-co/logos-basecamp/releases/tag/0.4.0), installs per user to `%LOCALAPPDATA%\Programs\Logos Basecamp`).
 The 0.4.0 packages run the Logos testnet 0.4.0 node (needed for the network upgrade on 7 December 2026).
 Optional: check a download against the release's `SHA256SUMS`:
 

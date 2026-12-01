@@ -45,8 +45,16 @@ $Basecamp = @{
   Version = '0.4.0'
   Url    = 'https://github.com/logos-co/logos-basecamp/releases/download/0.4.0/logos-basecamp-0.4.0-x86_64-setup.exe'
   Sha256 = 'bee7012e944084a6172989200e7bfe1a13a89d5e31e84b22ef53b8d841f98f2c'
-  Exe    = (Join-Path $env:LOCALAPPDATA 'Programs\LogosBasecamp\bin\LogosBasecamp.exe')
+  Exe    = (Join-Path $env:LOCALAPPDATA 'Programs\Logos Basecamp\bin\LogosBasecamp.exe')
 }
+# The official setup installs to "%LOCALAPPDATA%\Programs\Logos Basecamp"; prefer the location it registered.
+function Resolve-BasecampExe {
+  $k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Logos Basecamp'
+  $loc = (Get-ItemProperty -LiteralPath $k -ErrorAction SilentlyContinue).InstallLocation
+  if ($loc) { $e = Join-Path $loc 'bin\LogosBasecamp.exe'; if (Test-Path -LiteralPath $e) { return $e } }
+  return (Join-Path $env:LOCALAPPDATA 'Programs\Logos Basecamp\bin\LogosBasecamp.exe')
+}
+$Basecamp.Exe = Resolve-BasecampExe
 
 function Step([string]$s) { Write-Host ("==> " + $s) -ForegroundColor Cyan }
 function Info([string]$s) { Write-Host ("    " + $s) }
@@ -91,6 +99,7 @@ if (-not $needSetup) {
   Fetch $Basecamp.Url $Basecamp.Sha256 $setup
   Info ("running the official {0} setup (silent)" -f $Basecamp.Version)
   $p = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
+  $Basecamp.Exe = Resolve-BasecampExe
   if ($p.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $Basecamp.Exe)) { Fail ("Basecamp setup failed (exit {0}). Install it by hand from {1} and run this again." -f $p.ExitCode, $Basecamp.Url) 4 }
 }
 
