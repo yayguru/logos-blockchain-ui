@@ -93,7 +93,7 @@ Never share these files with anyone.
 
 ## 7. Updating to a new version
 
-**Since UI `v0.4.0-windows.1`: Settings → About → *Update now*** (see [One-click update](#one-click-update)).
+**Since UI `v0.4.0-windows.2`: Settings → About → *Update now*** (or the *Update available* banner) (see [One-click update](#one-click-update)).
 The manual way below still works and is needed once, to get from 0.3.x to 0.4.0.
 
 Your config, keystore and chain live in your node folder (e.g. `C:\LogosMiner\data`). Installing packages
@@ -126,7 +126,7 @@ never touches them — but **back up `keystore.yaml` first anyway** (section 4).
 
 ## One-click update
 
-Since UI `v0.4.0-windows.1` the app updates itself. **Settings → About** shows the installed versions and
+Since UI `v0.4.0-windows.2` the app updates itself (windows.1's updater could not quit Basecamp 0.4.0; install windows.2 once by hand). **Settings → About** shows the installed versions and
 checks the newest release when you open Settings (or press **Check for updates**). If there is a newer one,
 press **Update now**. That is the only click. What happens next:
 
@@ -136,8 +136,9 @@ press **Update now**. That is the only click. What happens next:
    is refused before a single file is touched.
 2. It downloads the new module and UI `.lgx` (only from `github.com/yayguru/...` release links) and checks size,
    SHA-256 and the package's own root hash against the signed list.
-3. It asks Basecamp to close normally (like *File → Quit*; it waits, it never kills it). The module stops the
-   node cleanly on the way out.
+3. It quits Basecamp normally through its tray menu (the same as right-click on the Logos Basecamp icon next to
+   the clock → **Quit**; closing the window only hides Basecamp to the tray). It waits and never kills it. The
+   module stops the node cleanly on the way out.
 4. It moves the old packages to `<user dir>\backups\` (the last two are kept), puts the new ones where
    Basecamp's **Reinstall** would, and starts Basecamp again with the same user directory.
    If anything fails, the old packages are put back.
