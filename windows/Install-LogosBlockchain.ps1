@@ -94,7 +94,7 @@ if (-not $needSetup) {
   Info ("installed: '{0}'; a real run would install the official {1} setup" -f $have, $Basecamp.Version)
 } else {
   $anyBc = @(Get-Process -Name LogosBasecamp -ErrorAction SilentlyContinue)
-  if ($anyBc.Count -gt 0) { Fail ("Basecamp {0} must be upgraded to {1}. Close Basecamp (File > Quit) and run the setup again." -f $have, $Basecamp.Version) 5 }
+  if ($anyBc.Count -gt 0) { Fail ("Basecamp {0} must be upgraded to {1}. Quit Basecamp (right-click its icon next to the clock -> Quit) and run the setup again." -f $have, $Basecamp.Version) 5 }
   $setup = Join-Path $work 'logos-basecamp-setup.exe'
   Fetch $Basecamp.Url $Basecamp.Sha256 $setup
   Info ("running the official {0} setup (silent)" -f $Basecamp.Version)
@@ -106,7 +106,7 @@ if (-not $needSetup) {
 # ---- 2. refuse while this Basecamp runs ----
 $running = @(Get-CimInstance Win32_Process -Filter "Name='LogosBasecamp.exe'" -ErrorAction SilentlyContinue |
   Where-Object { $_.CommandLine -and ($_.CommandLine -replace '/', '\').ToLower().Contains($UserDir.ToLower()) })
-if ($running.Count -gt 0 -and -not $DryRun) { Fail 'Basecamp is running with this user directory. Close it (File > Quit) and run the setup again.' 5 }
+if ($running.Count -gt 0 -and -not $DryRun) { Fail 'Basecamp is running with this user directory. Quit it (right-click the Basecamp icon next to the clock -> Quit) and run the setup again.' 5 }
 
 # ---- 3. packages ----
 Step 'Packages'

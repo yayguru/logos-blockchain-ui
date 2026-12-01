@@ -36,7 +36,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$UpdaterVersion = 1
+$UpdaterVersion = 2
 $AppId = 'LogosBlockchainBasecamp'
 # Release key (RSA-3072, public part only). The private key never leaves the maintainer's build machine.
 $PubMod = 'e47a89cfe99ef87dce43d0200bfbe353a1ed1c691ea778abe25011ea2be39e8b2dcc5d2b917a871d63f65670bfb8ae67350a102924b777c0335dc476fe3f1a30c6c02a97cfb95920d67c0e529eaf2dec53e0a2ae742ab2db7494efdb3e8aa73ef772d9390a233452d4d21316b61e1f254560ce32057a13dcfdb642eabcb39c7dab2f94945e272b79bdb4633fce09dc3b851a8d175668d9d8cc40a8b6277ef7dcd9d5928ab08f88f3e9b804e31f796cb9beef2ade71d4a54f931b79ea8ace0bf7154a81a86224eac5ded46aab5b19ad316b5967aac6bcbf4af6c8ed92822a7c541d5ce231991c346c69f318b534f20aeffd401e9c9cbfc1c179076ec18ed28c92735ce97bf3de4a83c84afd87607c0c10c1fb303da7991ebfa59f5c4a6a72fddc9176dc32d080826213e48538c20c16ec4600af05cdd54c79ec17530cb585ed652b554e4d7a2c641937017d42db40e0b6b6c8c203f602c6cde13d1820cabbb92434cfe2631e8edb1b6aebff9b787dcde457e8cf0f435c1e93d856f17d714fb82b'
@@ -196,6 +196,52 @@ function Children([int[]]$roots) {
   [void]$set.Remove([int]$PID)
   return @($set)
 }
+# Basecamp hides to the tray when its window is closed (closeEvent) and has no File menu on Windows:
+# the tray menu's Quit is the only graceful exit. Open that menu through Qt's tray callback window
+# (message WM_APP+101, NOTIFYICON_VERSION_4: lParam = WM_CONTEXTMENU) and invoke Quit - the same as
+# right-click on the tray icon -> Quit. Nothing is killed.
+function Quit-BasecampViaTray([int]$bcPid) {
+  try {
+    if (-not ('LbTrayQuit' -as [type])) {
+      Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+      Add-Type -TypeDefinition @"
+using System; using System.Text; using System.Runtime.InteropServices; using System.Collections.Generic;
+public static class LbTrayQuit {
+  public delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  public static List<IntPtr> TrayWindows(uint pid) {
+    var r = new List<IntPtr>();
+    EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p);
+      if (p == pid) { var sb = new StringBuilder(256); GetClassName(h, sb, 256); if (sb.ToString().Contains("TrayIconMessageWindow")) r.Add(h); }
+      return true; }, IntPtr.Zero);
+    return r;
+  }
+}
+"@
+    }
+    $A = [Windows.Automation.AutomationElement]
+    $cond = New-Object Windows.Automation.AndCondition(
+      (New-Object Windows.Automation.PropertyCondition($A::ControlTypeProperty, [Windows.Automation.ControlType]::MenuItem)),
+      (New-Object Windows.Automation.PropertyCondition($A::NameProperty, 'Quit')))
+    foreach ($h in [LbTrayQuit]::TrayWindows([uint32]$bcPid)) {
+      [void][LbTrayQuit]::PostMessage($h, 0x8065, [IntPtr]((400 -shl 16) -bor 400), [IntPtr]0x007B)
+      $until = (Get-Date).AddSeconds(8)
+      while ((Get-Date) -lt $until) {
+        Start-Sleep -Milliseconds 300
+        $q = $A::RootElement.FindFirst([Windows.Automation.TreeScope]::Descendants, $cond)
+        if ($q -and $q.Current.ProcessId -eq $bcPid) {
+          $q.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+          Log ("Basecamp {0}: tray menu Quit" -f $bcPid)
+          return $true
+        }
+      }
+    }
+  } catch { Log ("tray quit failed: " + $_.Exception.Message) }
+  return $false
+}
 $bc = @(Find-Basecamp)
 $exe = ''; $args0 = ''
 if ($bc.Count -gt 0) {
@@ -208,13 +254,14 @@ if ($bc.Count -gt 0) {
   Say 'Basecamp has to close for the update. The node stops cleanly with it and starts again afterwards.' 'Yellow'
   if (-not $Yes) { Write-Host 'Press Enter to close Basecamp and install the update (or close this window to cancel).'; [void](Read-Host) }
   foreach ($b in $bc) { try { [void](Get-Process -Id $b.ProcessId -ErrorAction Stop).CloseMainWindow() } catch {} }
+  foreach ($b in $bc) { [void](Quit-BasecampViaTray ([int]$b.ProcessId)) }
   Log ("asked Basecamp {0} to close; waiting for {1} processes" -f (($bc | ForEach-Object { $_.ProcessId }) -join ','), $tree.Count)
   $deadline = (Get-Date).AddMinutes(10); $hinted = $false; $t0 = Get-Date
   while ($true) {
     $left = @($tree | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
     if ($left.Count -eq 0) { break }
-    if ((Get-Date) -gt $deadline) { Fail 'Basecamp did not close within 10 minutes. Nothing was installed. Close it (File > Quit) and press the update button again.' 6 }
-    if (-not $hinted -and ((Get-Date) - $t0).TotalSeconds -gt 60) { Say 'Still waiting... if Basecamp is still open, close it yourself (File > Quit).' 'Yellow'; $hinted = $true }
+    if ((Get-Date) -gt $deadline) { Fail 'Basecamp did not close within 10 minutes. Nothing was installed. Quit it (right-click the Logos Basecamp icon next to the clock and choose Quit) and press the update button again.' 6 }
+    if (-not $hinted -and ((Get-Date) - $t0).TotalSeconds -gt 60) { Say 'Still waiting... if Basecamp is still running, quit it yourself (right-click the Logos Basecamp icon next to the clock and choose Quit).' 'Yellow'; $hinted = $true }
     Start-Sleep -Seconds 2
   }
   Say 'Basecamp and the node have exited.' 'Green'
