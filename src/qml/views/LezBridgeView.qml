@@ -12,10 +12,14 @@ import "../WalletTools.js" as WalletTools
 // account.
 //
 // On L1 this is a ChannelDeposit into the LEZ channel (0101…01 on the testnet).
-// LEZ 0.4 metadata names the recipient by public key: borsh DepositMetadata
-// = 0x01 0x00 || pk (34 bytes), built and checked by the backend
-// (lezDepositRecipient). The 0.3 form (bare account id) is skipped by a 0.4
-// sequencer and would leave the notes locked in the channel. A deposit consumes whole notes,
+// LEZ 0.4 (final) metadata names the recipient by a key commitment: borsh
+// DepositMetadata = 01 00 00 || SHA256("/LEE/v0.3/KeyCommitment/Schnorr/" || pk)
+// (35 bytes), and the LEZ account id is derived from that commitment. It is
+// built and checked by the backend (lezDepositRecipient), which refuses to build
+// a deposit unless recent deposits on the chain confirm that format. The older
+// forms (bare account id of 0.3, pk form of the 0.4 release candidates) are
+// skipped by the sequencer and would leave the notes locked in the channel.
+// A deposit consumes whole notes,
 // so the form looks for a note worth exactly the amount. When there is none it
 // first splits one off with an ordinary transfer to the same account, waits for
 // that note to land, then deposits it — two transactions, both shown in the
@@ -140,11 +144,11 @@ ColumnLayout {
         d.depositTx = String(text)
         d.phase = 3
         d.status = d.toLez
-                   ? qsTr("Deposit submitted. LEZ 0.4 credits it in a LEZ block pinned on this deposit, usually minutes after it lands in an L1 block; at the latest once the L1 block is final. Follow it in the tracker below.")
+                   ? qsTr("Deposit submitted. It first has to land in an L1 block, and the live LEZ credits it only once that block is final (LIB), which can take hours. Do not send another deposit before this one is in a block. Follow it in the tracker below.")
                    : qsTr("Deposit submitted to channel %1. This is not the LEZ bridge channel, so no LEZ account will be credited; the note now sits in that channel.").arg(d.channelId)
         if (d.toLez && !d.v04)
-            d.status = qsTr("Deposit submitted. This LEZ (0.3, the current public testnet) credits it only once the L1 block is final (LIB), which can take many hours. Follow it in the tracker below.")
-        tracker.addSent(d.depositTx, d.amountLepta, d.toLez ? d.recipient : "", d.channelId)
+            d.status = qsTr("Deposit submitted. This LEZ (0.3) credits it only once the L1 block is final (LIB), which can take many hours. Follow it in the tracker below.")
+        tracker.addSent(d.depositTx, d.amountLepta, d.toLez ? d.recipient : "", d.channelId, d.exactNoteId)
     }
 
     spacing: Theme.spacing.large
@@ -256,6 +260,8 @@ ColumnLayout {
                 return qsTr("Enter an amount.")
             if (Units.compareLepta(lepta, fromBalance()) > 0)
                 return qsTr("More than this account holds.")
+            if (tracker.pendingCount > 0)
+                return tracker.pendingText
             return ""
         }
 
@@ -361,7 +367,7 @@ ColumnLayout {
             LogosText {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                text: qsTr("Bridge tokens to a LEZ public account. You see the plan and fees first; nothing is sent until you confirm. The deposit format follows the LEZ version the RPC below runs (0.3 or 0.4).")
+                text: qsTr("Bridge tokens to a LEZ public account. You see the plan and fees first; nothing is sent until you confirm. The deposit format follows the LEZ version the RPC below runs (0.3 or 0.4); for 0.4 it is only built after recent deposits on the chain confirm it.")
                 color: Theme.palette.textSecondary
             }
 
@@ -405,7 +411,7 @@ ColumnLayout {
                       ? qsTr("LEZ RPC: %1").arg(d.netError)
                       : (d.net ? qsTr("LEZ %1 at %2 (channel %3…). %4")
                                    .arg(d.net.lez_version).arg(d.net.rpc_url).arg(String(d.net.rpc_channel_id).slice(0, 8))
-                                   .arg(d.v04 ? qsTr("Deposits name the recipient by public key and are credited minutes after the L1 block.")
+                                   .arg(d.v04 ? qsTr("Deposits name the recipient by a key commitment and are credited once the L1 block is final (hours).")
                                               : qsTr("Deposits name the recipient by account id and are credited after L1 finality (hours)."))
                                : qsTr("Checking which LEZ version the RPC runs…"))
             }
@@ -426,7 +432,7 @@ ColumnLayout {
                 }
             }
 
-            FieldLabel { text: d.v04 ? qsTr("LEZ recipient public key (64 hex), or your own LEZ account")
+            FieldLabel { text: d.v04 ? qsTr("LEZ recipient: public key (64 hex), or your own LEZ account")
                                      : qsTr("LEZ recipient account (base58) or public key (64 hex)") }
             LogosTextField {
                 id: recipientField
@@ -610,7 +616,7 @@ ColumnLayout {
                             objectName: "lezConfirmButton"
                             text: qsTr("Confirm and bridge")
                             Accessible.name: text
-                            enabled: root.nodeRunning && d.planReady && confirmSwitch.checked
+                            enabled: root.nodeRunning && d.planReady && confirmSwitch.checked && tracker.pendingCount === 0
                             onClicked: d.confirm()
                         }
                     }

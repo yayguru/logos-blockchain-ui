@@ -1,12 +1,14 @@
 import QtQuick
 import QtQuick.Layouts
+import QtCore
 
 import Logos.Theme
 import Logos.Controls
 
 import "../controls"
 
-// Wallet section: Accounts, Transfer, LEZ Bridge, Channel Deposit, Inscribe, Withdraw, SDP.
+// Wallet section: Accounts, Transfer, LEZ Bridge, Inscribe, and an unfoldable
+// "Others" group (Channel Deposit, Channel Withdraw, SDP), folded by default.
 RowLayout {
     id: root
 
@@ -107,23 +109,59 @@ RowLayout {
 
     spacing: root.width < 900 ? Theme.spacing.medium : Theme.spacing.large
 
-    SectionNav {
-        objectName: "walletNav"
-        // Index-for-index with walletStack's children below.
-        sections: [
+    // The pages stay in walletStack in their old order; the nav only lists them
+    // differently. `stack` is the walletStack index a nav entry opens.
+    readonly property var kOtherPages: [3, 5, 6]
+    property bool othersOpen: navStore.othersOpen
+    readonly property bool onOtherPage: kOtherPages.indexOf(walletStack.currentIndex) >= 0
+    readonly property var navSections: {
+        var list = [
             // No needsNode: every section states why it cannot answer
             // rather than being unreachable, same as the tabs above.
-            { label: qsTr("Accounts"), icon: "" },
-            { label: qsTr("Transfer"), icon: "" },
-            { label: qsTr("LEZ Bridge"), icon: "" },
-            { label: qsTr("Channel Deposit"), icon: "" },
-            { label: qsTr("Inscribe"), icon: "" },
-            { label: qsTr("Channel Withdraw"), icon: "" },
-            { label: qsTr("SDP"), icon: "" }
+            { label: qsTr("Accounts"), icon: "", stack: 0 },
+            { label: qsTr("Transfer"), icon: "", stack: 1 },
+            { label: qsTr("LEZ Bridge"), icon: "", stack: 2 },
+            { label: qsTr("Inscribe"), icon: "", stack: 4 },
+            { label: qsTr("Others"), icon: "", stack: -1, group: true, open: root.othersOpen }
         ]
+        if (root.othersOpen) {
+            list.push({ label: qsTr("Channel Deposit"), icon: "", stack: 3, indent: true })
+            list.push({ label: qsTr("Channel Withdraw"), icon: "", stack: 5, indent: true })
+            list.push({ label: qsTr("SDP"), icon: "", stack: 6, indent: true })
+        }
+        return list
+    }
+    // Nav row of the page shown: its own row, or the "Others" row while folded.
+    readonly property int navCurrent: {
+        var cur = walletStack.currentIndex
+        for (var i = 0; i < navSections.length; ++i)
+            if (navSections[i].stack === cur) return i
+        return root.onOtherPage ? 4 : 0
+    }
+    // Open a page by name (e.g. from a link elsewhere), unfolding its group.
+    function showStackPage(i) {
+        if (kOtherPages.indexOf(i) >= 0 && !navStore.othersOpen)
+            navStore.othersOpen = true
+        walletStack.currentIndex = i
+    }
+
+    Settings {
+        id: navStore
+        location: StandardPaths.writableLocation(StandardPaths.AppConfigLocation) + "/blockchain_ui_nav.ini"
+        category: "WalletNav"
+        property bool othersOpen: false
+    }
+
+    SectionNav {
+        objectName: "walletNav"
+        sections: root.navSections
         nodeRunning: root.nodeRunning
-        currentIndex: walletStack.currentIndex
-        onSectionActivated: (index) => walletStack.currentIndex = index
+        currentIndex: root.navCurrent
+        onSectionActivated: (index) => {
+            var sec = root.navSections[index]
+            if (sec.group) navStore.othersOpen = !navStore.othersOpen
+            else walletStack.currentIndex = sec.stack
+        }
     }
 
     LogosFrame {

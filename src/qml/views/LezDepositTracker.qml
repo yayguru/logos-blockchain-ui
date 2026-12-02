@@ -10,10 +10,12 @@ import "../Units.js" as Units
 import "ChainRead.js" as ChainRead
 
 // Follows bridge deposits from "sent" to "credited on LEZ":
-//   sent → in an L1 block → credited on LEZ (→ final on L1).
-// LEZ 0.4 ("atomic deposits") mints a deposit it sees before L1 finality in a
-// LEZ block pinned on the deposit's channel note, so the credit usually comes
-// minutes after the L1 block; finality is only the latest it can come.
+//   sent → in an L1 block → final on L1 → credited on LEZ.
+// The live LEZ credits a deposit once its L1 block is final (LIB), which can
+// take hours (windows.5: measured on the testnet; the LEZ code can mint earlier
+// but the live sequencer did not). A deposit is recognised in a block by the
+// note it spends (windows.5), because the module's get_block / get_transaction
+// answer has no transaction hash.
 // Read-only: the local node answers the L1 part. When the backend offers
 // lezGetAccountBalance (windows.11+), the public LEZ JSON-RPC answers the
 // balance and "credited" is detected on its own; otherwise it is marked by hand.
@@ -51,26 +53,33 @@ LogosFrame {
     function track(tx, amount, account, slot, baseline) {
         d.add({ tx: tx, amount: String(amount), recipient: account, channel: root.lezChannelId.toLowerCase(),
                 sentMs: Date.now(), sentSlot: -1, inclSlot: slot, baseline: baseline, balance: -1,
-                credited: false, creditedMs: 0, note: "" })
+                credited: false, creditedMs: 0, note: "", noteId: "", scanFloor: -1, known: false, dropped: false })
     }
+    // Deposits sent from here that no block holds yet. Another deposit started now
+    // could spend the same fee note and be refused as a double spend.
+    property int pendingCount: 0
+    readonly property string pendingText: qsTr("A deposit sent earlier is not in a block yet (it may use the same fee note). Wait until the tracker shows it in a block, then bridge again. If it is gone from the node, press Forget on it.")
 
     readonly property bool lezAuto: !!(root.chain && root.chain.lezAvailable)
 
     function trackSent(tx, amount, recipient, channelId, sentSlot) {
         d.add({ tx: String(tx), amount: String(amount), recipient: String(recipient || ""),
                 channel: String(channelId || "").toLowerCase(), sentMs: Date.now(), sentSlot: sentSlot,
-                inclSlot: -1, baseline: -1, balance: -1, credited: false, creditedMs: 0, note: "" })
+                inclSlot: -1, baseline: -1, balance: -1, credited: false, creditedMs: 0, note: "",
+                noteId: "", scanFloor: -1, known: false, dropped: false })
     }
 
     // Called by the bridge view when a deposit was accepted by the node.
-    function addSent(tx, amountLepta, recipient, channelId) {
+    // `noteId` is the deposit's first input note (what a block is searched for).
+    function addSent(tx, amountLepta, recipient, channelId, noteId) {
         if (!root.chain) return
         root.chain.info(function(ok, v) {
             var inf = ok ? ChainRead.parseInfo(v) : null
             var slot = inf ? inf.slot : -1
             var e = { tx: String(tx), amount: String(amountLepta), recipient: String(recipient || ""),
                       channel: String(channelId || "").toLowerCase(), sentMs: Date.now(), sentSlot: slot,
-                      inclSlot: -1, baseline: -1, balance: -1, credited: false, creditedMs: 0, note: "" }
+                      inclSlot: -1, baseline: -1, balance: -1, credited: false, creditedMs: 0, note: "",
+                      noteId: String(noteId || "").toLowerCase(), scanFloor: -1, known: true, dropped: false }
             // The balance before the credit, read now, before the deposit is
             // even in an L1 block (LEZ cannot credit it earlier than that).
             if (root.lezAuto && d.isLez(e)) {
@@ -140,7 +149,7 @@ LogosFrame {
             if (s === 2)
                 return isLez(e)
                        ? (root.lezAuto
-                          ? qsTr("Final on L1: LIB passed slot %1, waiting for LEZ to credit it.").arg(String(e.inclSlot))
+                          ? qsTr("Final on L1: LIB passed slot %1. LEZ credits it in its next blocks.").arg(String(e.inclSlot))
                             + balanceText(e)
                             + (e.baseline < 0 ? qsTr(" The balance before the deposit is unknown, so mark it yourself once it has arrived.") : "")
                           : qsTr("Final on L1: LIB passed slot %1. LEZ can credit it now. This build cannot read LEZ, so check the balance in a LEZ wallet and mark it here.")
@@ -149,17 +158,30 @@ LogosFrame {
                              .arg(String(e.inclSlot)).arg(e.channel.slice(0, 8) + "…")
             if (s === 1) {
                 var left = lib >= 0 ? e.inclSlot - lib : -1
-                var lezWait = isLez(e) ? qsTr(" Waiting for LEZ to credit it (LEZ 0.4: minutes; LEZ 0.3: after L1 finality).") : ""
+                var lezWait = isLez(e) ? qsTr(" LEZ credits it once the L1 block is final (LIB passes the slot).") : ""
                 return left >= 0
                        ? qsTr("In an L1 block at slot %1.").arg(String(e.inclSlot)) + lezWait
                          + qsTr(" L1 finality: LIB is at slot %1, about %2 slots (≈%3 h) to go.")
                              .arg(String(lib)).arg(String(left)).arg((left / 3600).toFixed(1))
                        : qsTr("In an L1 block at slot %1.").arg(String(e.inclSlot)) + lezWait
             }
+            if (e.dropped)
+                return qsTr("The node no longer knows this transaction: it was dropped (for example its fee note was already spent by another transaction). Nothing was deposited. Press Forget, then bridge again.")
+            if (e.known)
+                return qsTr("Sent. The node holds it and is waiting for a block to include it…")
             if (e.note.length) return e.note
             return qsTr("Sent. Waiting for it to appear in an L1 block…")
         }
+        function pending(e) {
+            // Sent from here, not in a block, not dropped, not older than 3 hours
+            // (older ones are shown but no longer hold up a new deposit).
+            return !e.credited && !e.dropped && !(e.inclSlot >= 0) && e.sentSlot !== undefined
+                   && (Date.now() - Number(e.sentMs || 0)) < 3 * 3600 * 1000
+        }
         function sync() {
+            var pc = 0
+            for (var j = 0; j < entries.length; ++j) if (pending(entries[j])) ++pc
+            root.pendingCount = pc
             rows.clear()
             for (var i = 0; i < entries.length; ++i) {
                 var e = entries[i]
@@ -221,23 +243,57 @@ LogosFrame {
                 next()
             })
         }
-        // A deposit sent from here: walk back from the tip (at most 300 blocks)
-        // to the slot it was sent at, looking for its hash.
+        // Ask the node for the transaction once: its first input note is what
+        // blocks are searched for, and "known" says it is still in the mempool or
+        // already on chain.
+        function resolveTx(e, next) {
+            if (!root.chain || typeof root.chain.tx !== "function") { next(); return }
+            root.chain.tx(e.tx, function(ok, v) {
+                // Only the node's explicit "No transaction found" counts as gone;
+                // any other failure (node busy, restarting) leaves the state as it was.
+                if (ok) e.known = true
+                else if (String(v).indexOf("No transaction found") >= 0) e.known = false
+                if (ok && !(e.noteId && e.noteId.length)) {
+                    var n = ChainRead.firstDepositNote(v)
+                    if (n.length) e.noteId = n
+                }
+                next()
+            })
+        }
         function findInclusion(e, next) {
-            if (e.inclSlot >= 0 || e.sentSlot < 0 || !tipId.length) { next(); return }
-            ChainRead.walkBack(root.chain, tipId, 300, Math.max(0, e.sentSlot - 30), function(b) {
-                var txs = b.transactions || []
-                for (var t = 0; t < txs.length; ++t) {
-                    if ((txs[t].mantle_tx || {}).hash === e.tx) {
-                        e.inclSlot = Number(b.header.slot)
-                        e.note = ""
-                        return true
-                    }
+            if (e.inclSlot >= 0 || !tipId.length) { next(); return }
+            resolveTx(e, function() { scanBlocks(e, next) })
+        }
+        // Walk back from the tip (at most 900 blocks, only the part not scanned
+        // before) looking for a deposit op that spends the deposit's note.
+        function scanBlocks(e, next) {
+            if (!e.noteId || !e.noteId.length) {
+                if (!e.known && (Date.now() - Number(e.sentMs || 0)) > 10 * 60 * 1000 && !(e.inclSlot >= 0))
+                    e.dropped = true
+                next(); return
+            }
+            // 40 slots of overlap so a block that arrives on a fork after a short reorg is still seen.
+            var floor = (e.scanFloor !== undefined && e.scanFloor >= 0) ? Math.max(0, e.scanFloor - 40)
+                      : (e.sentSlot >= 0 ? Math.max(0, e.sentSlot - 30) : -1)
+            var tipSlotNow = tip
+            ChainRead.walkBack(root.chain, tipId, 900, floor, function(b) {
+                if (ChainRead.blockHasDepositOf(b, e.noteId, e.channel)) {
+                    e.inclSlot = Number(b.header.slot)
+                    e.note = ""
+                    e.dropped = false
+                    return true
                 }
                 return false
-            }, function() {
-                if (e.inclSlot < 0 && tip > e.sentSlot + 1800)
-                    e.note = qsTr("Not found in the 30 minutes after sending. It may have been dropped; check the tx hash in Explorer.")
+            }, function(ok) {
+                if (ok && e.inclSlot < 0) {
+                    e.scanFloor = tipSlotNow
+                    // Not in any block, not in the node's mempool, and old enough
+                    // that it would have been seen by now: dropped.
+                    if (!e.known && (Date.now() - Number(e.sentMs || 0)) > 10 * 60 * 1000)
+                        e.dropped = true
+                    else if (e.known)
+                        e.dropped = false
+                }
                 next()
             })
         }
@@ -275,8 +331,8 @@ LogosFrame {
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
             text: root.lezAuto
-                  ? qsTr("Each deposit goes: sent → in an L1 block → credited on LEZ. LEZ 0.4 credits a deposit minutes after its L1 block; LEZ 0.3 (the public testnet as of Nov 2026) only after L1 finality, which can take hours. Checked every 2 minutes while this page is open; reads only: L1 through your node, LEZ balances through the public LEZ RPC.")
-                  : qsTr("Each deposit goes: sent → in an L1 block → credited on LEZ (minutes later with LEZ 0.4, after L1 finality with LEZ 0.3). Checked every 2 minutes while this page is open; reads only, through your node.")
+                  ? qsTr("Each deposit goes: sent → in an L1 block → final on L1 → credited on LEZ. The live LEZ credits a deposit only after its L1 block is final, which can take hours. Checked every 2 minutes while this page is open; reads only: L1 through your node, LEZ balances through the public LEZ RPC.")
+                  : qsTr("Each deposit goes: sent → in an L1 block → final on L1 → credited on LEZ. Checked every 2 minutes while this page is open; reads only, through your node.")
             font.pixelSize: Theme.typography.secondaryText
             color: Theme.palette.textSecondary
         }

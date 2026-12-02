@@ -216,6 +216,43 @@ Bytes32 accountIdFromPublicKey(const Bytes32& xonly) {
     return s.final();
 }
 
+Bytes32 keyCommitment(const Bytes32& xonly) {
+    static const char tag[] = "/LEE/v0.3/KeyCommitment/Schnorr/"; // exactly 32 bytes
+    Sha256 s;
+    s.update(reinterpret_cast<const uint8_t*>(tag), 32);
+    s.update(xonly.data(), 32);
+    return s.final();
+}
+
+Bytes32 accountIdFromCommitment(const Bytes32& commitment) {
+    static const char schn[] = "/LEE/v0.3/AccountId/Public/Schn/";   // 32 bytes
+    static const char pub[] = "/LEE/v0.3/AccountId/Public/";         // 27 bytes, + 5 zero bytes
+    Sha256 inner;
+    inner.update(reinterpret_cast<const uint8_t*>(schn), 32);
+    inner.update(commitment.data(), 32);
+    const Bytes32 keyHash = inner.final();
+    uint8_t prefix[32] = {0};
+    std::memcpy(prefix, pub, 27);
+    Sha256 outer;
+    outer.update(prefix, 32);
+    outer.update(keyHash.data(), 32);
+    return outer.final();
+}
+
+Bytes32 accountIdV04(const Bytes32& xonly) {
+    return accountIdFromCommitment(keyCommitment(xonly));
+}
+
+std::array<uint8_t, 35> depositMetadataV04(const Bytes32& xonly) {
+    const Bytes32 c = keyCommitment(xonly);
+    std::array<uint8_t, 35> m{};
+    m[0] = 0x01; // DepositRecipient::Identified
+    m[1] = 0x00; // PublicAccountEvidence::Key
+    m[2] = 0x00; // KeyType::Schnorr
+    std::memcpy(m.data() + 3, c.data(), 32);
+    return m;
+}
+
 std::string base58(const uint8_t* data, size_t len) {
     static const char* al = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
     std::string digits;

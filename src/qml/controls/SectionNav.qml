@@ -48,8 +48,20 @@ LogosListView {
                        : Theme.palette.textSecondary
         onClicked: root.sectionActivated(cell.index)
 
+        // windows.5: a section can be a foldable group header ({ group: true,
+        // open }) or an entry under one ({ indent: true }).
+        Accessible.name: cell.modelData.group
+                             ? cell.text + (cell.modelData.open ? qsTr(", expanded") : qsTr(", collapsed"))
+                             : cell.text
+
         contentItem: RowLayout {
             spacing: Theme.spacing.small
+
+            Item {
+                visible: !!cell.modelData.indent
+                Layout.preferredWidth: Theme.spacing.small
+                Layout.preferredHeight: 1
+            }
 
             LogosIcon {
                 Layout.alignment: Qt.AlignVCenter
@@ -74,6 +86,15 @@ LogosListView {
                 verticalAlignment: Text.AlignVCenter
                 color: cell.enabled ? cell.textColor : Theme.palette.textMuted
                 elide: Text.ElideRight
+            }
+
+            LogosText {
+                visible: !!cell.modelData.group
+                Layout.alignment: Qt.AlignVCenter
+                text: cell.modelData.open ? "\u2212" : "+"
+                font.pixelSize: Theme.typography.primaryText
+                font.weight: Theme.typography.weightBold
+                color: cell.enabled ? cell.textColor : Theme.palette.textMuted
             }
         }
     }

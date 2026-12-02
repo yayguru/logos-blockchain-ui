@@ -500,6 +500,8 @@ Rectangle {
         }
         function info(cb) { call(function() { return root.backend.getCryptarchiaInfo() }, cb) }
         function block(id, cb) { call(function() { return root.backend.getBlock(id) }, cb) }
+        // The node's own record of a transaction (mempool or chain); no block, no hash in the answer.
+        function tx(hash, cb) { call(function() { return root.backend.getTransaction(hash) }, cb) }
         // LEZ balances through the backend (windows.11+): C++ may use the
         // network, ui_qml may not. Absent on older backends.
         readonly property bool lezAvailable: !!(root.backend && typeof root.backend.lezGetAccountBalance === "function")

@@ -172,6 +172,14 @@ private:
     QString m_lezVersion;
     QString m_lezVersionUrl;
     QString m_lezRpcChannelId;
+    // windows.5: the LEZ 0.4 deposit format is only used once recent deposits on
+    // the chain show it is the one the live sequencer credits.
+    qint64 m_lezFormatOkUntilMs = 0;
+    qint64 m_lezFormatBadUntilMs = 0;
+    QString m_lezFormatWhy;
+    bool lezDepositFormatConfirmed(QString* why);
+    // Account id (base58) of an x-only key on the LEZ the RPC runs.
+    QString lezAccountIdText(const std::array<uint8_t, 32>& xonly) const;
     [[nodiscard]] QString lezRpcUrl() const;
     static bool lezRpcUrlAllowed(const QString& text);
     bool lezRpc(const QString& method, const QJsonArray& params,

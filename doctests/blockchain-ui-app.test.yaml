@@ -297,9 +297,10 @@ sections:
                 table until it is cleared. The table needs no node, which is why
                 the tab stays open here; the lookup does, and says so in place.
 
-                **Wallet** is likewise one section rather than three: a left menu
-                picks between Accounts, Transfer and Channel Deposit, which share
-                the same account list. Without a node each states why it cannot
+                **Wallet** is likewise one section rather than several: a left menu
+                picks between Accounts, Transfer, LEZ Bridge and Inscribe, with an
+                unfoldable "Others" entry holding Channel Deposit, Channel
+                Withdraw and SDP; they share the same account list. Without a node each states why it cannot
                 answer instead of presenting a form that would fail on submit.
 
                 Everything up to this point — the welcome screen, the five setup
@@ -349,14 +350,15 @@ sections:
               find_by: "objectName"
               find_value: "tabWallet"
 
-            - name: "Wallet holds three sections behind one tab"
+            - name: "Wallet holds its sections behind one tab"
               action: wait_for
-              texts: ["Accounts", "Transfer", "Channel Deposit"]
+              texts: ["Accounts", "Transfer", "LEZ Bridge", "Inscribe", "Others"]
               timeout: 6000
               screenshot: "blockchain-ui-wallet-empty.png"
               text: |
-                One tab, three sections picked from the left menu. All three
-                share the same account list, so all three are equally empty
+                One tab, its sections picked from the left menu (the rarely used
+                Channel Deposit, Channel Withdraw and SDP sit folded under
+                "Others"). They share the same account list, so all are equally empty
                 until the node is online — and each says so rather than
                 offering a form that would fail on submit.
 

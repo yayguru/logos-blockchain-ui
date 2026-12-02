@@ -25,7 +25,9 @@ function parseBlock(v) {
 }
 
 // Walk back from `fromId` through parent links, at most `max` blocks or until
-// a block's slot is below `minSlot`. onBlock(block) may return true to stop.
+// a block's slot is below `minSlot`. onBlock(block, blockId) may return true to
+// stop. (The module's get_block gives a header without an id and transactions
+// without a hash, so the id the walk asked for is passed along.)
 function walkBack(chain, fromId, max, minSlot, onBlock, done) {
     var n = 0
     function next(id) {
@@ -37,7 +39,7 @@ function walkBack(chain, fromId, max, minSlot, onBlock, done) {
             n++
             var slot = Number(b.header.slot)
             if (minSlot >= 0 && slot < minSlot) { done(true, "", n); return }
-            if (onBlock(b) === true) { done(true, "", n); return }
+            if (onBlock(b, id) === true) { done(true, "", n); return }
             next(String(b.header.parent_block || ""))
         })
     }
@@ -102,4 +104,40 @@ function imageDataUrl(hex) {
     var k = imageKind(hex)
     if (!k.length) return ""
     return "data:image/" + k + ";base64," + hexToBase64(hex)
+}
+
+// ---- Finding a transaction without its hash (windows.5) ----
+// get_block / get_blocks answer transactions as { mantle_tx: { ops }, ops_proofs }
+// with NO hash, so a tx is recognised by what it spends: the first input note
+// id of its channel-deposit op (opcode 18). Lower-case hex.
+function firstDepositNote(txValue) {
+    var o = txValue
+    if (typeof o === "string") { try { o = JSON.parse(o) } catch (e) { return "" } }
+    var ops = o && o.mantle_tx && o.mantle_tx.ops ? o.mantle_tx.ops : []
+    for (var i = 0; i < ops.length; ++i) {
+        var op = ops[i]
+        if (op && op.opcode === 18 && op.payload && op.payload.inputs && op.payload.inputs.length)
+            return String(op.payload.inputs[0]).toLowerCase()
+    }
+    return ""
+}
+
+// true if `block` holds a channel-deposit op that spends note `noteId`
+// (and, when given, targets `channelId`).
+function blockHasDepositOf(block, noteId, channelId) {
+    var txs = block.transactions || []
+    var want = String(noteId || "").toLowerCase()
+    var ch = String(channelId || "").replace(/^0x/i, "").toLowerCase()
+    for (var t = 0; t < txs.length; ++t) {
+        var ops = (txs[t].mantle_tx || {}).ops || []
+        for (var o = 0; o < ops.length; ++o) {
+            var op = ops[o]
+            if (!op || op.opcode !== 18 || !op.payload) continue
+            if (ch.length && String(op.payload.channel_id || "").toLowerCase() !== ch) continue
+            var ins = op.payload.inputs || []
+            for (var k = 0; k < ins.length; ++k)
+                if (String(ins[k]).toLowerCase() === want) return true
+        }
+    }
+    return false
 }

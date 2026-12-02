@@ -572,7 +572,7 @@ ColumnLayout {
                 LogosText {
                     Layout.fillWidth: true
                     visible: d.isLezTarget() && d.metadataIsValid()
-                    text: qsTr("LEZ %1 metadata form. It must match the LEZ version the sequencer runs (the public testnet ran 0.3 in Nov 2026), or LEZ skips the deposit and the notes stay locked. The LEZ Bridge page checks this for you.").arg(WalletTools.lezMetadataForm(metadataField.text))
+                    text: qsTr("LEZ %1 metadata form. It must match the LEZ version the sequencer runs (the public testnet now runs 0.4), or LEZ skips the deposit and the notes stay locked. The LEZ Bridge page checks this for you.").arg(WalletTools.lezMetadataForm(metadataField.text))
                     color: Theme.palette.warning
                     font.pixelSize: Theme.typography.secondaryText
                     wrapMode: Text.WordWrap

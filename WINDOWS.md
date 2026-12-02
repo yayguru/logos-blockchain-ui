@@ -177,10 +177,12 @@ and the estimated fee. Nothing is sent until you tick the confirmation box and p
 | Accounts | Lists the keys in your keystore and their balances | Read only |
 | Transfer | Sends tokens to a 64-hex wallet address | Fee about 2,300 base units |
 | LEZ Bridge | Deposits tokens to a LEZ public account through the bridge channel | Fee about 4,200 base units. The page detects the LEZ version (0.3 or 0.4) first, see *LEZ 0.3 and 0.4* below. |
-| Channel Deposit | Moves whole notes into a *channel* (an app's own lane on the chain, e.g. the LEZ bridge) | Advanced; most users never need it. The selected notes are used **in full**, and only the holder of that channel's key can withdraw them back. |
 | Inscribe | Writes a short text, or an image (PNG/JPEG/GIF/WebP up to 512 KB, windows.13+), into your own inscription channel | Press *Estimate fee* first (about 3,900 base units for 42 bytes of text). Optional **Max fee** (windows.4+): the most you allow; empty = twice the estimate. The channel key is `inscribe_key.json` next to your config. |
-| Channel Withdraw | Releases notes deposited in **your** channel back to normal spendable notes | Needs that channel's key file (default `inscribe_key.json`), the channel id and the note ids. Press *Estimate fee* first. Fee about 3,900 for one note. |
-| SDP | Service Declaration Protocol: status, declarations, snapshot, plus declaration/activity/withdrawal forms | **A declaration locks a stake note of at least 1 token (1,000,000,000 base units) and registers you as a Blend provider.** If the declaration uses the node's own Blend keys, the node switches to Blend *core* mode. It must then be reachable from the internet on the declared UDP/QUIC locator, which needs port forwarding and a firewall rule. It also does proof and cover-traffic work. Do not declare from a PC behind NAT. Activity needs a real Blend activity proof. Withdrawal unlocks the stake one epoch after the withdrawal takes effect. There is no slashing. Mining does not need SDP. |
+| Others › Channel Deposit | Moves whole notes into a *channel* (an app's own lane on the chain, e.g. the LEZ bridge) | Advanced; most users never need it. The selected notes are used **in full**, and only the holder of that channel's key can withdraw them back. |
+| Others › Channel Withdraw | Releases notes deposited in **your** channel back to normal spendable notes | Needs that channel's key file (default `inscribe_key.json`), the channel id and the note ids. Press *Estimate fee* first. Fee about 3,900 for one note. |
+| Others › SDP | Service Declaration Protocol: status, declarations, snapshot, plus declaration/activity/withdrawal forms | **A declaration locks a stake note of at least 1 token (1,000,000,000 base units) and registers you as a Blend provider.** If the declaration uses the node's own Blend keys, the node switches to Blend *core* mode. It must then be reachable from the internet on the declared UDP/QUIC locator, which needs port forwarding and a firewall rule. It also does proof and cover-traffic work. Do not declare from a PC behind NAT. Activity needs a real Blend activity proof. Withdrawal unlocks the stake one epoch after the withdrawal takes effect. There is no slashing. Mining does not need SDP. |
+
+**Others** (windows.5+) is an unfoldable entry in the left menu (`+` / `−`, folded by default, the choice is remembered). It holds Channel Deposit, Channel Withdraw and SDP, which most people never use.
 
 1 token = 1,000,000,000 base units ("lepta").
 
@@ -195,14 +197,28 @@ and the estimated fee. Nothing is sent until you tick the confirmation box and p
 
 LEZ 0.4 changed what a bridge deposit has to carry to name its recipient:
 
-* **LEZ 0.3** (the public testnet `https://testnet.lez.logos.co/` as of Nov 2026) expects the recipient's 32-byte **account id**. Credit comes after the L1 block is final, which can take hours.
-* **LEZ 0.4** (release candidates v0.4.0-rc*) expects `01 00` + the recipient's 32-byte **public key**. Credit usually comes minutes after the L1 block.
+* **LEZ 0.3** expects the recipient's 32-byte **account id**.
+* **LEZ 0.4** (the public testnet `https://testnet.lez.logos.co/` runs it) expects 35 bytes: `01 00 00` + a 32-byte **key commitment**,
+  `SHA-256("/LEE/v0.3/KeyCommitment/Schnorr/" || public key)`. The LEZ **account id** is derived from that commitment (not the same id as under 0.3).
+  The release candidates (rc1-rc3) used `01 00` + public key (34 bytes); the final LEZ **skips** that form, so the tokens stay locked in the channel.
+  Builds before windows.5 sent that older form and derived the old account id: such deposits were not credited (see *Stuck deposits* below).
+* Credit comes after the L1 block is **final** (LIB passes its slot), which can take hours. It does not come minutes after the block.
 
 Each version ignores the other's format, and the tokens then stay locked in the channel.
 So LEZ Bridge asks the LEZ RPC which version it runs before it builds a deposit, and shows the version, RPC and channel.
-If it cannot tell, it builds no deposit. Your built-in LEZ account works with both versions.
+If it cannot tell, it builds no deposit. For 0.4 it also reads the recent final L1 blocks, takes the LEZ recipients of deposits in the 35-byte form,
+and only builds your deposit if at least one of them is credited on LEZ (your node must be synced; otherwise the page says why and builds nothing).
+Your built-in LEZ account works with both versions; its id is now the 0.4 id. A `lez_account.json` made by an older build is still accepted (same key).
 On 0.4, someone else's account has to be entered as its public key: `wallet account get --keys -a Public/<account id>` prints it as `pk`.
 The **LEZ RPC** field can point the page at another sequencer: https anywhere, or plain http to `localhost` / `127.0.0.1` only. Leave it empty for the public testnet.
+
+**One deposit at a time.** A second deposit started while the first is still in the node's mempool can pick the same funding note and is dropped as a double spend.
+The page therefore does not start a new deposit while one sent from it is not yet in a block (it says so; press *Forget* in the tracker if the node dropped it).
+
+#### Stuck deposits (windows.4 and older)
+
+A deposit with 34-byte metadata, or one to the old-style account id, is accepted on L1 but never credited. The tokens sit in the LEZ channel.
+Recovering them needs the recipient key and the LEZ side; this build does not touch them.
 
 ### LEZ deposit tracker and inscription history (windows.10+)
 
@@ -212,12 +228,13 @@ In windows.9 they used HTTP and were blocked inside Basecamp; windows.10 fixes t
 
 * **LEZ Bridge → Deposit tracker** follows every bridge deposit through four steps:
   *Sent → In an L1 block → Final on L1 → Credited on LEZ*.
-  It finds the block that holds the deposit by walking back from the tip (up to 300 blocks).
+  Since windows.5 it finds the block by the note the deposit spends (the module's answer has no transaction hash), walking back from the tip (up to 900 blocks per check),
+  and says when the node holds the transaction but no block has it yet, or when the node dropped it.
   It shows how many slots are left until that block is final (LIB).
   Since windows.11 the last step is automatic: the UI backend (C++, outside the QML sandbox) asks the LEZ RPC
   (`https://testnet.lez.logos.co/`, method `getAccountBalance`, HTTPS only, nothing else) for the account balance.
   It records the balance when you send, and marks the deposit *Credited* once the balance has grown by at least the amount
-  (since windows.15 it no longer waits for L1 finality first, because LEZ 0.4 credits earlier). You can still press **Mark credited** yourself.
+  (the live LEZ credits only after L1 finality). You can still press **Mark credited** yourself.
   New deposits are added automatically. To follow an older deposit, enter its tx hash, amount, LEZ account and the L1 slot.
   The list is kept in `blockchain_ui_lez_tracker.ini` and survives restarts. It only reads data and never sends anything.
 * If the channel field holds anything other than the LEZ bridge channel,
@@ -225,7 +242,7 @@ In windows.9 they used HTTP and were blocked inside Basecamp; windows.10 fixes t
   Only the holder of that channel's key can withdraw the note again.
 * **Inscribe → Inscription history** shows what your channel has written on chain, newest first.
   The channel id is filled from your default inscribe key when the screen opens.
-  *Scan recent* reads the last 100 blocks; *Scan older* continues 100 blocks further back each time.
+  *Scan recent* reads the last 100 blocks; *Scan older* continues 100 blocks further back each time. (windows.5: every inscription gets its own row; before, rows were keyed by a missing hash and collapsed into one.)
   It reads from your own node only.
 
 ### Decimal separator

@@ -91,11 +91,16 @@ LogosFrame {
             }
         }
 
-        function addFrom(blocks) {
+        // `ids[i]` is the block id of blocks[i]: the module's get_block gives a
+        // header without an id and transactions without a hash, so rows are keyed
+        // by block id + tx index + op index (windows.5; they used to be keyed by
+        // the missing hash, so every inscription collapsed into one row).
+        function addFrom(blocks, ids) {
             var c = cid()
             var found = 0
             for (var i = 0; i < blocks.length; ++i) {
                 var b = blocks[i]
+                var bid = ids && ids[i] ? String(ids[i]) : ""
                 var slot = Number(b.header && b.header.slot)
                 if (oldestSlot < 0 || slot < oldestSlot) oldestSlot = slot
                 var txs = b.transactions || []
@@ -106,7 +111,7 @@ LogosFrame {
                         var op = ops[o]
                         if (!op || op.opcode !== 17 || !op.payload) continue
                         if (String(op.payload.channel_id).toLowerCase() !== c) continue
-                        var key = mt.hash + ":" + o
+                        var key = (mt.hash ? String(mt.hash) : (bid + ":" + t)) + ":" + o
                         if (seen.indexOf("|" + key + "|") >= 0) continue
                         seen += key + "|"
                         var dec = ChainRead.hexToText(op.payload.inscription)
@@ -114,7 +119,7 @@ LogosFrame {
                         var img = ""
                         var row = {
                             slot: slot,
-                            tx: String(mt.hash || ""),
+                            tx: String(mt.hash || bid || ""),
                             key: key,
                             image: img,
                             kind: kindNow,
@@ -145,8 +150,8 @@ LogosFrame {
             busy = true
             status = qsTr("Reading %1 blocks…").arg(root.scanBlocks)
             var start = function(fromId) {
-                ChainRead.walkBack(root.chain, fromId, root.scanBlocks, -1, function(b) {
-                    addFrom([b])
+                ChainRead.walkBack(root.chain, fromId, root.scanBlocks, -1, function(b, id) {
+                    addFrom([b], [id])
                     nextId = String(b.header.parent_block || "")
                     return false
                 }, function(ok, info, n) {
@@ -253,7 +258,7 @@ LogosFrame {
                     color: Theme.palette.textSecondary
                 }
                 HashRow {
-                    label: qsTr("Slot %1").arg(String(row.slot))
+                    label: qsTr("Slot %1, block").arg(String(row.slot))
                     value: row.tx
                     onCopyRequested: (t) => root.copyToClipboard(t)
                 }
