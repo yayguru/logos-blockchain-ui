@@ -123,6 +123,7 @@ never touches them — but **back up `keystore.yaml` first anyway** (section 4).
 | Keystore backup asks for a file name / Save stays greyed | Fixed in UI windows.14: Settings → **Save keystore backup** (no file dialog any more) |
 | `os error 1314` in logs | Use module windows.2 or newer |
 | Memory slowly grows | Use module windows.2 or newer (leak fix) |
+| Node falls behind the network and stays behind (testnet 0.4.0) | Use module `v0.4.0-windows.2` / UI `v0.4.0-windows.3` or newer (sync fix: block download timeout, failed downloads retried from another peer) |
 
 ## One-click update
 
@@ -137,13 +138,14 @@ press **Update now**. That is the only click. What happens next:
 2. It downloads the new module and UI `.lgx` (only from `github.com/yayguru/...` release links) and checks size,
    SHA-256 and the package's own root hash against the signed list.
 3. It quits Basecamp normally through its tray menu (the same as right-click on the Logos Basecamp icon next to
-   the clock → **Quit**; closing the window only hides Basecamp to the tray). It waits and never kills it. The
-   module stops the node cleanly on the way out.
+   the clock → **Quit**; closing the window only hides Basecamp to the tray). It waits and never kills it.
+   Basecamp stops the node on the way out (if the node does not stop within Basecamp's own time limit, Basecamp
+   ends it; the chain database recovers by itself on the next start).
 4. It moves the old packages to `<user dir>\backups\` (the last two are kept), puts the new ones where
    Basecamp's **Reinstall** would, and starts Basecamp again with the same user directory.
    If anything fails, the old packages are put back.
-5. *Resume after restart* starts the **same** node again (one node, same config, keys and chain) and turns mining
-   back on if it was on.
+5. Open the **Blockchain** app: *Resume after restart* starts the **same** node again (one node, same config, keys
+   and chain) and turns mining back on if it was on. Basecamp 0.4.0 loads the node only when the Blockchain app is opened.
 
 Your node folder (config, `keystore.yaml`, chain) is never read or changed by the updater, and nothing is added to
 Basecamp's trusted-publisher list. Log: `<user dir>\BlockchainUI\update.log`.
