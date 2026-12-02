@@ -6,6 +6,7 @@ import Logos.Controls
 
 import "../controls"
 import "../Units.js" as Units
+import "../WalletTools.js" as WalletTools
 
 ColumnLayout {
     id: root
@@ -52,6 +53,19 @@ ColumnLayout {
         } catch (e) { d.previewText = text }
     }
     function setSubmitResult(success, text) {
+        // Fee moved above the cap between Estimate and Confirm: nothing was
+        // signed or sent, so retry once with a higher cap (automatic cap only).
+        if (!success && !d.userCap().set && !d.retried) {
+            var rc = WalletTools.retryFeeCap(text, d.estimatedFee)
+            if (rc > 0) {
+                d.retried = true
+                d.pending = true
+                d.previewOk = true
+                d.previewText = qsTr("The fee moved up a little; sending again with a higher limit.")
+                root.submitRequested(d.buildRequest(false, rc))
+                return
+            }
+        }
         d.pending = false
         d.previewOk = success
         d.previewText = text
@@ -68,6 +82,7 @@ ColumnLayout {
         property bool previewOk: false
         property string previewText: ""
         property string estimatedFee: ""
+        property bool retried: false
         property string txHash: ""
 
         function fundingKey() {
@@ -96,15 +111,40 @@ ColumnLayout {
             }
             return out
         }
-        function buildRequest(dry) {
-            return JSON.stringify({
+        function userCap() {
+            var t = maxFeeField.text.trim()
+            if (!t.length)
+                return { set: false, error: "", lepta: "" }
+            var pa = Units.parseAmount(t)
+            if (pa.error.length)
+                return { set: true, error: pa.error, lepta: "" }
+            if (pa.lepta.length > 15)
+                return { set: true, error: qsTr("Max fee is too large."), lepta: "" }
+            if (estimatedFee.length && Units.compareLepta(pa.lepta, estimatedFee) < 0)
+                return { set: true, error: qsTr("Max fee is below the estimate (%1). Raise it or clear the field.").arg(Units.format(estimatedFee)), lepta: "" }
+            return { set: true, error: "", lepta: pa.lepta }
+        }
+        function activeCap() {
+            var u = userCap()
+            if (u.set)
+                return u.lepta.length ? Number(u.lepta) : 0
+            return WalletTools.autoFeeCap(estimatedFee)
+        }
+        function buildRequest(dry, capOverride) {
+            var req = {
                 dry_run: !!dry,
                 channel_key_path: defaultKeyPath(),
                 channel_id: channelIdField.text.trim(),
                 input_note_ids: noteIds(),
                 funding_public_key: fundingKey(),
                 priority_fee_percent: 12
-            })
+            }
+            if (!dry) {
+                var cap = capOverride > 0 ? capOverride : activeCap()
+                if (cap > 0)
+                    req.max_tx_fee = cap
+            }
+            return JSON.stringify(req)
         }
         function validForPreview() {
             if (!defaultKeyPath().length)
@@ -174,6 +214,21 @@ ColumnLayout {
                 }
             }
 
+            LogosText { text: qsTr("Max fee (optional)"); color: Theme.palette.text }
+            LogosTextField {
+                id: maxFeeField
+                Layout.fillWidth: true
+                placeholderText: qsTr("Automatic: twice the estimate. Or type a limit in %1, e.g. 0.00001").arg(Units.SYMBOL)
+            }
+            LogosText {
+                visible: maxFeeField.text.trim().length > 0
+                readonly property var cap: d.userCap()
+                text: cap.error.length ? cap.error : qsTr("The fee will not go above %1.").arg(Units.format(cap.lepta))
+                color: cap.error.length ? Theme.palette.error : Theme.palette.textSecondary
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+            }
+
             RowLayout {
                 LogosButton {
                     text: qsTr("Estimate fee")
@@ -181,14 +236,15 @@ ColumnLayout {
                     onClicked: {
                         var err = d.validForPreview()
                         if (err.length) { d.previewOk = false; d.previewText = err; return }
-                        d.pending = true; d.estimatedFee = ""; d.txHash = ""
+                        d.pending = true; d.estimatedFee = ""; d.txHash = ""; d.retried = false
                         root.estimateRequested(d.buildRequest(true))
                     }
                 }
                 LogosButton {
                     text: qsTr("Confirm and send")
                     enabled: !d.pending && root.nodeRunning && d.estimatedFee.length > 0 && confirmBox.checked
-                    onClicked: { d.pending = true; root.submitRequested(d.buildRequest(false)) }
+                             && d.userCap().error.length === 0
+                    onClicked: { d.retried = false; d.pending = true; root.submitRequested(d.buildRequest(false)) }
                 }
             }
 
@@ -204,7 +260,11 @@ ColumnLayout {
 
             LogosText {
                 visible: d.estimatedFee.length > 0
-                text: qsTr("Fee ≈ %1 (incl. 12% priority). Nothing sent yet.").arg(Units.format(String(d.estimatedFee)) || d.estimatedFee)
+                readonly property real capNum: d.activeCap()
+                text: (capNum > 0
+                       ? qsTr("Fee ≈ %1 (incl. 12% priority); it will not go above %2. Nothing sent yet.")
+                             .arg(Units.format(String(d.estimatedFee)) || d.estimatedFee).arg(Units.format(String(capNum)))
+                       : qsTr("Fee ≈ %1 (incl. 12% priority). Nothing sent yet.").arg(Units.format(String(d.estimatedFee)) || d.estimatedFee))
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
             }

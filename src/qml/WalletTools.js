@@ -189,3 +189,40 @@ function humanError(message, formatLepta) {
         return m
     return nice + " Details: " + m
 }
+
+// ---- Fee cap for Inscribe / Channel Withdraw -------------------------------
+// The node library caps the fee of these two calls at `max_tx_fee`, and when
+// the request has none the cap is the dry-run estimate itself. The real fee
+// can move up a little between Estimate and Confirm (storage price changes
+// each epoch), which failed sends with "tx_fee(4541) exceeds max_tx_fee(4254)".
+// So the UI always sends an explicit cap. The cap only limits; what is paid is
+// the real fee.
+var FEE_CAP_FACTOR = 2        // automatic cap = estimate x 2
+var FEE_RETRY_LIMIT_FACTOR = 3 // never retry on its own above estimate x 3
+
+// Automatic cap in lepta (a number: fees are far below 2^53), 0 if no estimate.
+function autoFeeCap(estimate) {
+    var n = Number(estimate)
+    if (!isFinite(n) || n <= 0 || n > 1e15)
+        return 0
+    return Math.ceil(n * FEE_CAP_FACTOR)
+}
+
+// Parses the library's "tx_fee(N) exceeds max_tx_fee(M)" error.
+// Returns { fee, cap } (numbers) or null for any other message.
+function parseFeeCapError(message) {
+    var m = /tx_fee\((\d+)\)\s*exceeds\s*max_tx_fee\((\d+)\)/i.exec(String(message || ""))
+    if (!m)
+        return null
+    return { fee: Number(m[1]), cap: Number(m[2]) }
+}
+
+// One automatic retry after a cap error: the cap for the retry (lepta), or 0
+// when the failure is not a cap error or the fee jumped too far to trust.
+function retryFeeCap(message, estimate) {
+    var e = parseFeeCapError(message)
+    var est = Number(estimate)
+    if (!e || !isFinite(est) || est <= 0 || e.fee > est * FEE_RETRY_LIMIT_FACTOR)
+        return 0
+    return Math.ceil(e.fee * FEE_CAP_FACTOR)
+}

@@ -124,6 +124,7 @@ never touches them — but **back up `keystore.yaml` first anyway** (section 4).
 | `os error 1314` in logs | Use module windows.2 or newer |
 | Memory slowly grows | Use module windows.2 or newer (leak fix) |
 | Node falls behind the network and stays behind (testnet 0.4.0) | Use module `v0.4.0-windows.2` / UI `v0.4.0-windows.3` or newer (sync fix: block download timeout, failed downloads retried from another peer) |
+| Inscribe or Channel Withdraw fails with `tx_fee(N) exceeds max_tx_fee(M)` | Use UI `v0.4.0-windows.4` or newer. It sends an explicit fee limit (twice the estimate), retries once with a higher limit if the fee still moved, and has an optional **Max fee** field |
 
 ## One-click update
 
@@ -177,7 +178,7 @@ and the estimated fee. Nothing is sent until you tick the confirmation box and p
 | Transfer | Sends tokens to a 64-hex wallet address | Fee about 2,300 base units |
 | LEZ Bridge | Deposits tokens to a LEZ public account through the bridge channel | Fee about 4,200 base units. The page detects the LEZ version (0.3 or 0.4) first, see *LEZ 0.3 and 0.4* below. |
 | Channel Deposit | Moves whole notes into a *channel* (an app's own lane on the chain, e.g. the LEZ bridge) | Advanced; most users never need it. The selected notes are used **in full**, and only the holder of that channel's key can withdraw them back. |
-| Inscribe | Writes a short text, or an image (PNG/JPEG/GIF/WebP up to 512 KB, windows.13+), into your own inscription channel | Press *Estimate fee* first (about 3,900 base units for 42 bytes of text). The channel key is `inscribe_key.json` next to your config. |
+| Inscribe | Writes a short text, or an image (PNG/JPEG/GIF/WebP up to 512 KB, windows.13+), into your own inscription channel | Press *Estimate fee* first (about 3,900 base units for 42 bytes of text). Optional **Max fee** (windows.4+): the most you allow; empty = twice the estimate. The channel key is `inscribe_key.json` next to your config. |
 | Channel Withdraw | Releases notes deposited in **your** channel back to normal spendable notes | Needs that channel's key file (default `inscribe_key.json`), the channel id and the note ids. Press *Estimate fee* first. Fee about 3,900 for one note. |
 | SDP | Service Declaration Protocol: status, declarations, snapshot, plus declaration/activity/withdrawal forms | **A declaration locks a stake note of at least 1 token (1,000,000,000 base units) and registers you as a Blend provider.** If the declaration uses the node's own Blend keys, the node switches to Blend *core* mode. It must then be reachable from the internet on the declared UDP/QUIC locator, which needs port forwarding and a firewall rule. It also does proof and cover-traffic work. Do not declare from a PC behind NAT. Activity needs a real Blend activity proof. Withdrawal unlocks the stake one epoch after the withdrawal takes effect. There is no slashing. Mining does not need SDP. |
 
