@@ -6,21 +6,25 @@ Built with [`logos-module-builder`](https://github.com/logos-co/logos-module-bui
 
 ## Unofficial Windows build — start here
 
-This fork (branch `windows-x86_64`) provides an unofficial Windows build of the Logos Blockchain node and app
-for Logos Basecamp. It is not an official Logos release and is not endorsed by the Logos project.
+This fork (default branch `windows-0.4.1`) is an unofficial Windows build of the Logos Blockchain node and app
+for Logos Basecamp. It is not an official Logos or Basecamp release and is not endorsed by the Logos project.
 Maintainer: OPDE.
 
-1. Download two files: the **module** `blockchain_module-0.4.0-windows-x86_64.lgx` from the newest
-   [module release](https://github.com/yayguru/logos-blockchain-module/releases) and the **UI**
-   `blockchain_ui-0.4.1-windows-x86_64.lgx` (UI 0.4.1-windows.N; same module) from the newest [UI release](https://github.com/yayguru/logos-blockchain-ui/releases).
-   Or use `LogosBlockchain-installer-windows.zip` from the UI release.
-2. Basecamp → Package Manager → Install Local Package: **module first, then UI**. Press *Install*, not *Trust*.
-3. Open **Blockchain** → *Use an existing config* (if you already have a node) or *Start a new node* (new users) → Start Node.
-4. **Settings → Back up your keys → Save keystore backup** (saves a verified copy to `Documents\LogosBackups`).
-5. Update later: **Settings → About → Update now** (one click, signed and checked; since `v0.4.0-windows.1`).
-   Manual way: Stop Node → Reinstall module → Reinstall UI → Start Node.
+Latest packages, for Logos testnet v0.4.0: the **module** [`v0.4.0-windows.2`](https://github.com/yayguru/logos-blockchain-module/releases/tag/v0.4.0-windows.2)
+(`blockchain_module-0.4.0-windows-x86_64.lgx`) and the **UI** [`v0.4.1-windows.1`](https://github.com/yayguru/logos-blockchain-ui/releases/tag/v0.4.1-windows.1)
+(`blockchain_ui-0.4.1-windows-x86_64.lgx`). This UI is the official Blockchain app UI 0.4.1 plus the Windows additions;
+the node stays at module 0.4.0-windows.2 and is unrelated to the testnet hard fork on 2026-12-07 16:10 CET.
 
-Needs Logos Basecamp 0.4.0 (official setup). The 0.4.0 packages run the Logos testnet 0.4.0 node.
+1. Download those two files from the newest [module](https://github.com/yayguru/logos-blockchain-module/releases) and [UI](https://github.com/yayguru/logos-blockchain-ui/releases) releases,
+   or use `LogosBlockchain-installer-windows.zip` from the UI release (it also installs Basecamp 0.4.0 if needed).
+2. Basecamp → Package Manager → Install Local Package: **module first, then UI**.
+   The first time, Basecamp shows **Trust & install** or **Trust & upgrade** for this unofficial package (the signer name shown is "yayguru"). That is expected for **this** build only — it is how the maintainer key is added. Do not Trust a package from anyone else or an unknown signer.
+   After this signer is trusted: **Upgrade**, **Reinstall**, or **Settings → About → Update now**.
+3. Open **Blockchain**. If you already have a node, choose *Use an existing config* (keep one node — never start a second one). New users: *Start a new node*. Then **Start Node**.
+4. **Settings → Back up your keys → Save keystore backup** (saves a verified copy to `Documents\LogosBackups`).
+5. Later updates: **Settings → About → Update now** (one click, signed and checked). Manual way: Stop Node → Reinstall module (if it changed) → Reinstall UI → Start Node.
+
+Needs Logos Basecamp 0.4.0 (official setup). The module is the 0.4.0 testnet node.
 
 Do **not** install the node from Basecamp's official catalog on Windows: it has no Windows version.
 Full guide (mining, threads, stake explained, updates, troubleshooting): **[WINDOWS.md](WINDOWS.md)**.

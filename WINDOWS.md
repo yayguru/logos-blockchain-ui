@@ -3,8 +3,9 @@
 **What it is:** an unofficial Windows build of the Logos Blockchain testnet node, packaged as two
 plugins for **Logos Basecamp**. The node runs inside Basecamp: no WSL, no admin rights, no terminal.
 You get the node, PoW mining, a wallet (transfer, LEZ bridge, inscriptions) and a block explorer.
+Maintainer: OPDE. Not an official Logos or Basecamp release.
 
-> Unofficial builds, not official Logos releases.
+> Unofficial Windows build, not an official Logos release.
 > **Do not install the "blockchain" node from Basecamp's official catalog on Windows** — it has no
 > Windows version and fails with *"Package does not contain variant for platform windows-x86_64"*.
 > Always use the two files below.
@@ -13,18 +14,18 @@ You get the node, PoW mining, a wallet (transfer, LEZ bridge, inscriptions) and 
 
 | What | File to download | Where |
 |---|---|---|
-| Node (module) | `blockchain_module-0.4.0-windows-x86_64.lgx` | newest `v0.4.0-windows.N` on [module releases](https://github.com/yayguru/logos-blockchain-module/releases) |
-| App (UI) | `blockchain_ui-0.4.1-windows-x86_64.lgx` (older releases: `blockchain_ui-0.4.0-…`) | newest `v0.4.1-windows.N` (or `v0.4.0-windows.N`) on [UI releases](https://github.com/yayguru/logos-blockchain-ui/releases) |
+| Node (module) | `blockchain_module-0.4.0-windows-x86_64.lgx` | [v0.4.0-windows.2](https://github.com/yayguru/logos-blockchain-module/releases/tag/v0.4.0-windows.2) (current Latest; also listed on [module releases](https://github.com/yayguru/logos-blockchain-module/releases)) |
+| App (UI) | `blockchain_ui-0.4.1-windows-x86_64.lgx` | [v0.4.1-windows.1](https://github.com/yayguru/logos-blockchain-ui/releases/tag/v0.4.1-windows.1) (current Latest; also listed on [UI releases](https://github.com/yayguru/logos-blockchain-ui/releases)) |
 
 Each UI release says which module it needs. You also need **Logos Basecamp 0.4.0** for Windows
 ([`logos-basecamp-0.4.0-x86_64-setup.exe`](https://github.com/logos-co/logos-basecamp/releases/tag/0.4.0), installs per user to `%LOCALAPPDATA%\Programs\Logos Basecamp`).
-The 0.4.0 packages run the Logos testnet 0.4.0 node (needed for the network upgrade on 7 December 2026).
-UI `0.4.1-windows.N` is the official Blockchain app UI 0.4.1 plus the Windows additions; it runs on the same node,
-module `v0.4.0-windows.2` (official blockchain_module 0.4.0), so nothing about the node changes.
+The module is the Logos testnet 0.4.0 node (needed for the network upgrade on 7 December 2026, 16:10 CET).
+UI `0.4.1-windows.1` is the official Blockchain app UI 0.4.1 plus the Windows additions; it runs on the same node,
+module `v0.4.0-windows.2` (official blockchain_module 0.4.0). The UI update itself is not related to that hard fork.
 Optional: check a download against the release's `SHA256SUMS`:
 
 ```powershell
-Get-FileHash .\blockchain_ui-0.4.0-windows-x86_64.lgx -Algorithm SHA256
+Get-FileHash .\blockchain_ui-0.4.1-windows-x86_64.lgx -Algorithm SHA256
 ```
 
 Needs about 3 GB of disk for the chain and about 1–1.3 GB of RAM while running.
@@ -36,10 +37,14 @@ section 2 for you — see [One-click installer](#one-click-installer).
 
 1. Put each `.lgx` in its **own new empty folder** (the file names never change between versions,
    so this stops the file dialog from picking an old copy).
-2. Basecamp → **Package Manager → Install Local Package** → pick the **module** `.lgx` → **Install**.
+2. Basecamp → **Package Manager → Install Local Package** → pick the **module** `.lgx`.
 3. Same again for the **UI** `.lgx`.
-4. Basecamp warns *"signed by a publisher you don't trust yet"*. That is expected: the files are signed with
-   the maintainer's own key (shown as "yayguru"), not by Logos. Press **Install** (or **Reinstall**). You do **not** need **Trust**.
+4. The first time you install this unofficial build, Basecamp warns that the package is signed by a
+   publisher you don't trust yet, and offers **Trust & install** or **Trust & upgrade**.
+   That is expected for **this** build only: the files are signed with the maintainer's own key
+   (the signer name shown in Basecamp is "yayguru"), not by Logos. Press **Trust & install** / **Trust & upgrade**.
+   Do not Trust a package from any other or unknown signer.
+   After this signer is trusted, later updates use **Upgrade**, **Reinstall**, or **Settings → About → Update now**.
 5. If Windows Firewall asks about `logos_host.exe`, Cancel is fine; outgoing connections still work.
 
 ## 3. First start
