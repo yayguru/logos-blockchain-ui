@@ -108,6 +108,18 @@ QString AccountsModel::labelOf(const Entry& entry)
                            : title + QStringLiteral(" · ") + shortHex(entry.address);
 }
 
+// Alphabetical by name, the keystore's title; unnamed keys last, by address.
+void AccountsModel::sortByName(QVector<Entry>& entries)
+{
+    std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
+        if (a.name.isEmpty() != b.name.isEmpty())
+            return b.name.isEmpty();
+        if (const int byName = a.name.compare(b.name, Qt::CaseInsensitive))
+            return byName < 0;
+        return normalizeKey(a.address) < normalizeKey(b.address);
+    });
+}
+
 void AccountsModel::setAddresses(const QStringList& addresses)
 {
     QHash<QString, QString> balanceCache;
@@ -137,6 +149,7 @@ void AccountsModel::setAddresses(const QStringList& addresses)
         newEntries.append(e);
     }
 
+    sortByName(newEntries);
     if (m_entries == newEntries)
         return;
 
@@ -188,6 +201,7 @@ void AccountsModel::setNames(const QHash<QString, QString>& nameByAddress)
     if (!changed)
         return;
 
+    sortByName(newEntries);
     beginResetModel();
     m_entries = std::move(newEntries);
     endResetModel();
@@ -224,6 +238,7 @@ void AccountsModel::setRoles(const QHash<QString, QStringList>& rolesByAddress)
         newEntries.append(e);
     }
 
+    sortByName(newEntries);
     if (m_entries == newEntries)
         return;
 

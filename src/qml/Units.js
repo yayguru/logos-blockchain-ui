@@ -315,6 +315,8 @@ function normalizeInput(text) {
 // Kept for callers that still bind a validator: accepts what parseAmount can
 // judge (digits, '.', ',', spaces) so invalid figures reach the visible error
 // instead of being swallowed keystroke by keystroke.
+// The spaces go in as characters, not \u escapes: a validator hands the
+// pattern to PCRE2, which rejects \uXXXX and then matches nothing.
 function inputRegExp() {
-    return /^[0-9.,\s\u00a0\u2007\u2009\u202f]{0,40}$/
+    return new RegExp("^[0-9.,\\s\u00a0\u2007\u2009\u202f]{0,40}$")
 }

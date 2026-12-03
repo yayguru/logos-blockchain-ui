@@ -12,7 +12,7 @@ Maintainer: OPDE.
 
 1. Download two files: the **module** `blockchain_module-0.4.0-windows-x86_64.lgx` from the newest
    [module release](https://github.com/yayguru/logos-blockchain-module/releases) and the **UI**
-   `blockchain_ui-0.4.0-windows-x86_64.lgx` from the newest [UI release](https://github.com/yayguru/logos-blockchain-ui/releases).
+   `blockchain_ui-0.4.1-windows-x86_64.lgx` (UI 0.4.1-windows.N; same module) from the newest [UI release](https://github.com/yayguru/logos-blockchain-ui/releases).
    Or use `LogosBlockchain-installer-windows.zip` from the UI release.
 2. Basecamp → Package Manager → Install Local Package: **module first, then UI**. Press *Install*, not *Trust*.
 3. Open **Blockchain** → *Use an existing config* (if you already have a node) or *Start a new node* (new users) → Start Node.

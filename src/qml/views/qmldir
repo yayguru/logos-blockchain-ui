@@ -6,6 +6,7 @@ LeaderRewardsView 1.0 LeaderRewardsView.qml
 ExplorerView 1.0 ExplorerView.qml
 PowConfigView 1.0 PowConfigView.qml
 PowAutoClaimTargets 1.0 PowAutoClaimTargets.qml
+AutoClaimSetupDialog 1.0 AutoClaimSetupDialog.qml
 MiningView 1.0 MiningView.qml
 singleton OnboardingText 1.0 OnboardingText.qml
 OnboardingFlow 1.0 OnboardingFlow.qml

@@ -26,25 +26,31 @@ ColumnLayout {
     signal transferRequested(string fromKeyHex, string toKeyHex, string amount)
     // Fee preview: the host answers with setGasPrices(success, json).
     signal gasPricesRequested()
+
+    // The account to send from, as picked; nothing until the user picks.
+    property string fromAddress: ""
     signal copyToClipboard(string text)
 
-    // The selected source's balance, for the availability check below. Reading
-    // the row rather than currentValue: currentValue is the address.
-    readonly property var fromRow:
-        transferFromCombo.currentIndex >= 0
-        && transferFromCombo.currentIndex < accountRows.length
-            ? accountRows[transferFromCombo.currentIndex] : null
-    readonly property string fromBalance: fromRow ? (fromRow.balance || "") : ""
+    // Lepta by lowercase address without 0x, live; accountRows' copy is only as
+    // fresh as the last time the account list changed.
+    property var accountBalances: ({})
+
+    function balanceOf(address) {
+        const key = String(address || "").trim().toLowerCase()
+        return root.accountBalances[key.startsWith("0x") ? key.slice(2) : key] || ""
+    }
+
+    readonly property string fromBalance: root.balanceOf(root.fromAddress)
 
     // parseAmount takes '.' or ',' on any locale and refuses (with a reason)
     // anything it cannot read exactly.
     readonly property var amountParse: Units.parseAmount(transferAmountField.text)
     readonly property string amountLepta: amountParse.lepta
     readonly property string amountError: amountParse.error
-    // NaN when either side is not a figure — an unfetched balance cannot say
-    // anything about affordability, so it must not read as "insufficient".
+    // An unknown balance says nothing about affordability, so it must not read
+    // as "insufficient" (compareLepta takes "" for 0).
     readonly property bool overBalance:
-        Units.compareLepta(amountLepta, fromBalance) > 0
+        /^[0-9]+$/.test(fromBalance) && Units.compareLepta(amountLepta, fromBalance) > 0
 
     property string resultHash: ""
     property string resultError: ""
@@ -54,7 +60,7 @@ ColumnLayout {
         transferToField.text.trim().length > 0
             ? WalletTools.walletKeyError(transferToField.text) : ""
     readonly property bool formValid:
-        String(transferFromCombo.currentValue || "").trim().length > 0
+        root.fromAddress.trim().length > 0
         && transferToField.text.trim().length > 0
         && root.toError.length === 0
         && root.amountLepta.length > 0
@@ -136,7 +142,7 @@ ColumnLayout {
             objectName: "transferSteps"
             Layout.fillWidth: true
             Layout.bottomMargin: Theme.spacing.small
-            readonly property bool fromOk: String(transferFromCombo.currentValue || "").trim().length > 0
+            readonly property bool fromOk: root.fromAddress.trim().length > 0
             readonly property bool toOk: transferToField.text.trim().length > 0 && root.toError.length === 0
             readonly property bool amountBad: root.amountError.length > 0 || root.overBalance
             readonly property bool amountOk: !amountBad && root.amountLepta.length > 0 && root.amountLepta !== "0"
@@ -152,8 +158,9 @@ ColumnLayout {
 
         FieldLabel { text: qsTr("From") }
 
-        LogosComboBox {
+        AccountComboBox {
             id: transferFromCombo
+            objectName: "transferFromCombo"
             Layout.fillWidth: true
             implicitHeight: 40
             background: Rectangle {
@@ -165,10 +172,9 @@ ColumnLayout {
                               : Theme.palette.backgroundElevated
             }
             model: root.accountRows
-            textRole: "label"
-            valueRole: "address"
+            address: root.fromAddress
+            onPicked: function(address) { root.fromAddress = address }
             placeholderText: qsTr("From account")
-            objectName: "transferFromCombo"
             enabled: !d.reviewing
             editable: false
 
@@ -183,7 +189,7 @@ ColumnLayout {
                     keyName: modelData.name || ""
                     roleLabel: modelData.roleLabel || ""
                     address: modelData.address || ""
-                    balance: modelData.balance || ""
+                    balance: root.balanceOf(modelData.address)
                 }
             }
         }
@@ -211,6 +217,7 @@ ColumnLayout {
             Layout.topMargin: Theme.spacing.small
             FieldLabel { text: qsTr("Amount (%1)").arg(Units.SYMBOL) }
             LogosText {
+                objectName: "transferAvailable"
                 Layout.alignment: Qt.AlignRight
                 visible: text.length > 0
                 text: Units.format(root.fromBalance).length > 0
@@ -272,7 +279,7 @@ ColumnLayout {
                 // the form would take the details and fail at the module.
                 enabled: root.nodeRunning && root.formValid && !d.sending
                 onClicked: {
-                    d.fromKey = String(transferFromCombo.currentValue || "").trim()
+                    d.fromKey = root.fromAddress.trim()
                     d.fromLabel = transferFromCombo.currentText
                     d.toKey = WalletTools.normalizeWalletKey(transferToField.text)
                     d.amount = root.amountParse.canonical

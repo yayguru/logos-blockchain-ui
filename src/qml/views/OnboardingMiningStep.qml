@@ -4,6 +4,8 @@ import QtQuick.Layouts
 import Logos.Theme
 import Logos.Controls
 
+import "powDefaults.js" as PowDefaults
+
 // Step 4: mining, which on this chain is how a fresh node funds itself. The
 // node reads its whole pow section once, when its PoW service starts, so this
 // is the last moment before the first start when any of it can be set without
@@ -13,8 +15,14 @@ ColumnLayout {
 
     property var accounts: []
     property var powSection: ({})
-    readonly property var existingTargets:
+    // The targets the config lists. The module reports a missing list and an
+    // empty one alike; this step only sees a config generated moments earlier,
+    // which lists none.
+    readonly property var fileTargets:
         (powSection && powSection.auto_claim_targets) ? powSection.auto_claim_targets : []
+    // With none listed the node pays its own default, so that is what the
+    // step starts from.
+    readonly property var nodeDefaultTargets: PowDefaults.nodeDefaultTargets(root.accounts)
     property bool busy: false
     property string errorMessage: ""
     readonly property bool configureMining: true
@@ -28,6 +36,11 @@ ColumnLayout {
         var cfg = JSON.parse(powForm.configJson())
         cfg.auto_claim_targets = autoClaimSwitch.checked ? targetsView.targets() : []
         root.submitted(JSON.stringify(cfg))
+    }
+
+    function reset() {
+        autoClaimSwitch.checked = true
+        targetsView.reset()
     }
 
     spacing: Theme.spacing.medium
@@ -81,19 +94,8 @@ ColumnLayout {
 
                 LogosSwitch {
                     id: autoClaimSwitch
-                    objectName: "autoClaimSwitch"
-                    property bool userDecided: false
-
+                    objectName: "onboardingAutoClaimSwitch"
                     checked: true
-                    onToggled: userDecided = true
-                }
-
-                Connections {
-                    target: root
-                    function onExistingTargetsChanged() {
-                        if (!autoClaimSwitch.userDecided)
-                            autoClaimSwitch.checked = root.existingTargets.length > 0
-                    }
                 }
             }
 
@@ -122,7 +124,8 @@ ColumnLayout {
 
             PowAutoClaimTargets {
                 id: targetsView
-                initialTargets: root.existingTargets
+                initialTargets: root.fileTargets.length > 0 ? root.fileTargets
+                                                            : root.nodeDefaultTargets
                 objectName: "autoClaimTargets"
                 Layout.fillWidth: true
                 Layout.topMargin: Theme.spacing.small

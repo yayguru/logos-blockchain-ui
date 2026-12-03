@@ -9,6 +9,8 @@ import Logos.Theme
 import Logos.Controls
 import Logos.BlockchainBackend 1.0
 
+import "../controls"
+
 // The refused-config conversation: one dialog with two faces, chosen by
 // `configState` alone.
 //
@@ -16,7 +18,15 @@ import Logos.BlockchainBackend 1.0
 //                     node upgrades a config from the previous release by
 //                     itself when it starts, so this one is older than that
 //                     and nothing here can rebuild it. Offer a fresh start.
-//   ConfigUnreadable  the file is not a usable config at all. Nothing to offer.
+//   ConfigUnreadable  the file is not a usable config at all: usually a typo
+//                     from editing it by hand, so say where it is.
+//   ConfigNewer       written by a newer node. Updating the app runs it; the
+//                     newer node's pre-upgrade copy, if beside it, is a
+//                     config this one can run.
+//   ConfigKeystoreMissing
+//                     a sound config whose keystore is not where the node
+//                     looks. Putting it back fixes it; Start fresh is a new
+//                     wallet.
 //
 // Every other configState leaves it hidden.
 LogosWarningDialog {
@@ -31,6 +41,11 @@ LogosWarningDialog {
 
     // The node's own words for why it refused the config
     property string refusalReason: ""
+    // Where the node looked for the keystore, for ConfigKeystoreMissing.
+    property string keystorePath: ""
+    property string configPath: ""
+    // The newer node's pre-upgrade copy, for ConfigNewer; empty if not there.
+    property string backupPath: ""
 
     signal startFreshRequested()
 
@@ -46,18 +61,43 @@ LogosWarningDialog {
 
         readonly property bool stale: root.configState === BlockchainBackend.ConfigStale
         readonly property bool unreadable: root.configState === BlockchainBackend.ConfigUnreadable
+        readonly property bool keystoreMissing:
+            root.configState === BlockchainBackend.ConfigKeystoreMissing
+        readonly property bool newer: root.configState === BlockchainBackend.ConfigNewer
 
-        readonly property bool shouldShow: d.stale || d.unreadable
+        readonly property bool shouldShow:
+            d.stale || d.unreadable || d.keystoreMissing || d.newer
         readonly property real maxHeight: d.hostOverlay
             ? d.hostOverlay.height - 2 * Theme.spacing.xxlarge
             : 600
 
         readonly property string heading:
               d.unreadable ? qsTr("This config can't be read")
-                           : qsTr("This config can't be updated")
+            : d.newer ? qsTr("This config is from a newer version")
+            : d.keystoreMissing ? qsTr("This config's keystore is missing")
+            : qsTr("This config can't be updated")
 
         readonly property string body:
-              d.unreadable ? root.refusalReason
+              d.unreadable
+              ? root.refusalReason + "\n\n"
+                + qsTr("If it was edited by hand, fix it in a text editor, then Start the "
+                       + "node again. Or Start fresh: a new node in its own folder, with a new "
+                       + "keystore; this file stays as it is.")
+            : d.newer
+              ? root.refusalReason + " "
+                + qsTr("Update blockchain-ui to run it.")
+                + (root.backupPath.length > 0
+                       ? " " + qsTr("Or copy the newer node's backup from before its upgrade, "
+                                    + "below, over this config, then Start the node again.")
+                       : "")
+                + " " + qsTr("Start fresh creates a new node in its own folder; this file "
+                             + "stays as it is.")
+            : d.keystoreMissing
+              ? qsTr("The node keeps this config's keys in a keystore file, and it isn't "
+                     + "where the node looks for it. If you backed it up (Back up your keys "
+                     + "saves a copy), copy that file to the path below as keystore.yaml, then "
+                     + "Start the node again. Without it, Start fresh creates a new node with "
+                     + "a new keystore: a new wallet.")
             : qsTr("It was written for a release older than the one this version "
                    + "upgrades from, so the node won't start with it. Starting fresh "
                    + "creates a new node in its own folder, with a new keystore — a "
@@ -68,11 +108,12 @@ LogosWarningDialog {
 
         readonly property color accent:
               d.unreadable ? Theme.palette.error
-                           : Theme.palette.primary
+            : d.keystoreMissing || d.newer ? Theme.palette.warning
+            : Theme.palette.primary
 
         readonly property url icon:
-              d.unreadable ? LogosIcons.warning
-                           : LogosIcons.info
+              d.unreadable || d.keystoreMissing || d.newer ? LogosIcons.warning
+                                                           : LogosIcons.info
     }
 
     onConfigStateChanged: d.dismissed = false
@@ -104,6 +145,33 @@ LogosWarningDialog {
             color: Theme.palette.textSecondary
             font.pixelSize: Theme.typography.secondaryText
         }
+
+        HashRow {
+            objectName: "configFilePath"
+            Layout.fillHeight: false
+            visible: d.unreadable
+            label: qsTr("Config")
+            labelWidth: 72
+            value: root.configPath
+        }
+
+        HashRow {
+            objectName: "configBackupPath"
+            Layout.fillHeight: false
+            visible: d.newer && root.backupPath.length > 0
+            label: qsTr("Backup")
+            labelWidth: 72
+            value: root.backupPath
+        }
+
+        HashRow {
+            objectName: "configKeystorePath"
+            Layout.fillHeight: false
+            visible: d.keystoreMissing
+            label: qsTr("Keystore")
+            labelWidth: 72
+            value: root.keystorePath
+        }
     }
 
     leftActions: [
@@ -118,7 +186,6 @@ LogosWarningDialog {
         LogosButton {
             objectName: "configStartFreshButton"
             variant: LogosButton.Variant.Primary
-            visible: d.stale
             text: qsTr("Start fresh")
             onClicked: root.startFreshRequested()
         }

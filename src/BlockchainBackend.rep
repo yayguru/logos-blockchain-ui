@@ -10,7 +10,8 @@ class BlockchainBackend
     // node can say "off" this becomes one branch in refreshBlendRole().
     ENUM BlendRole { Unknown=0, Edge=1, Core=2, Inactive=3 }
 
-    ENUM ConfigState { ConfigUnknown=0, ConfigOk=1, ConfigStale=2, ConfigUnreadable=3 }
+    ENUM ConfigState { ConfigUnknown=0, ConfigOk=1, ConfigStale=2, ConfigUnreadable=3,
+                       ConfigKeystoreMissing=4, ConfigNewer=5 }
 
     PROP(BlockchainStatus status READONLY)
     PROP(BlendRole blendRole READONLY)
@@ -19,8 +20,18 @@ class BlockchainBackend
     PROP(bool useGeneratedConfig READWRITE)
     PROP(QString generatedUserConfigPath READONLY)
     PROP(ConfigState configState READONLY)
+    // Where the node looked for the keystore, while configState is
+    // ConfigKeystoreMissing.
+    PROP(QString expectedKeystorePath READONLY)
+    // While configState is ConfigNewer: the copy the newer node kept from before
+    // it upgraded the file, if it is beside it.
+    PROP(QString preUpgradeBackupPath READONLY)
     PROP(QVariantMap configPowSection READONLY)
     PROP(QString nodeDataDir READONLY)
+    // Why Settings' Reset the database did not go through, or empty.
+    PROP(QString databaseResetError READONLY)
+    // The node's last failure was its database, which Reset the database clears.
+    PROP(bool databaseDamaged READONLY)
     PROP(QString nodeKeystorePath READONLY)
     // Whether the keystore for the current config has been saved somewhere
     // else. Set by a successful backupKeystore and by nothing else: the wizard's
@@ -40,6 +51,9 @@ class BlockchainBackend
     // Whether the user is part-way through setup.
     PROP(bool setupInProgress READWRITE)
     PROP(QVariantList accountRows)
+    // Lepta by lowercase address without 0x, for the accounts read so far. Kept
+    // out of accountRows so a balance moving doesn't reset every picker.
+    PROP(QVariantMap accountBalances READONLY)
 
     // PoW tickets waiting to be claimed, and when the nearest of them lapses.
     PROP(int claimableTickets)
@@ -186,6 +200,8 @@ class BlockchainBackend
 
     SLOT(void startBlockchain())
     SLOT(void stopBlockchain())
+    SLOT(void restartBlockchain())
+    SLOT(void resetDatabase(QString path))
     SLOT(void refreshAccounts())
     SLOT(QVariantMap getBalance(QString addressHex))
     SLOT(QVariantMap transferFunds(QString fromKeyHex, QString toKeyHex, QString amountStr))
@@ -231,10 +247,6 @@ class BlockchainBackend
     // windows.13: an image inscription (hex) written to a small cache inside the
     // plugin folder, the only place the Basecamp sandbox lets QML load images from.
     SLOT(QVariantMap imagePreviewFromHex(QString hex))
-    // Deletes ONLY the chain database folder of the current config, with the
-    // node stopped, and only if every file in it is a RocksDB file. Never the
-    // config folder, never keystore/config/key files.
-    SLOT(QVariantMap resetDatabase())
     // Built-in LEZ public account kept beside the node keystore
     // (lez_account.json). lezAccount answers { exists, account_id, public_key,
     // path, dir } and never the secret key.
@@ -335,6 +347,9 @@ class BlockchainBackend
     // it, so a rejected target cannot leave the mining knobs applied and the
     // config half-configured.
     SLOT(QVariantMap powConfigure(QString configPath, QString configJson))
+    // powConfigure on the current config, then restartBlockchain: the node reads
+    // its PoW settings only when it starts.
+    SLOT(QVariantMap powConfigureAndRestart(QString configJson))
     // Claim-history filter: 0 all, 1 pending only. Applied on
     // the source side so the remoted model holds only the rows that pass, which
     // keeps ListView.count honest instead of counting hidden rows.

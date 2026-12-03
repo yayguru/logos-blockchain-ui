@@ -184,6 +184,15 @@ Rectangle {
         }
     }
 
+
+    ResetDatabaseDialog {
+        id: resetDatabaseDialog
+        objectName: "resetDatabaseDialog"
+        onConfirmed: function(path) {
+            if (root.backend)
+                root.backend.resetDatabase(path)
+        }
+    }
     ConfigUpgradeDialog {
         id: configUpgradeDialog
         objectName: "configUpgradeDialog"
@@ -192,12 +201,17 @@ Rectangle {
                                   : BlockchainBackend.ConfigUnknown
         hasKeystore: !!root.backend && root.backend.nodeKeystorePath.length > 0
         refusalReason: root.backend ? root.backend.lastErrorMessage : ""
+        keystorePath: root.backend ? root.backend.expectedKeystorePath : ""
+        configPath: root.backend ? root.backend.userConfig : ""
+        backupPath: root.backend ? root.backend.preUpgradeBackupPath : ""
 
         // Setup opens underneath, and the config stays Stale until a new one is
         // chosen, so the dialog has to step aside itself.
+        // A new node, as the dialog says: first-run setup would generate onto the
+        // refused config's path.
         onStartFreshRequested: {
             configUpgradeDialog.dismiss()
-            root.openSetup()
+            root.openSetup(true)
         }
     }
 
@@ -272,8 +286,11 @@ Rectangle {
             if (root.backend.status === BlockchainBackend.Stopped
                     || root.backend.status === BlockchainBackend.Error)
                 configUpgradeDialog.rearm()
-            if (root.backend.status === BlockchainBackend.Running)
+            if (root.backend.status === BlockchainBackend.Running) {
                 _d.captureConfigBaseline()
+                // A switch failure belongs to the run it happened in.
+                _d.autoClaimMessage = ""
+            }
         }
     }
 
@@ -560,6 +577,10 @@ Rectangle {
             return qsTr("This config is from an older release, so the node can't start with it.")
         if (root.backend.configState === BlockchainBackend.ConfigUnreadable)
             return qsTr("This config can't be read, so the node can't start.")
+        if (root.backend.configState === BlockchainBackend.ConfigKeystoreMissing)
+            return qsTr("This config's keystore is missing, so the node can't start.")
+        if (root.backend.configState === BlockchainBackend.ConfigNewer)
+            return qsTr("This config is from a newer version, so the node can't start.")
         switch (root.backend.status) {
         case BlockchainBackend.Running:
             return monitor.synced ? "" : qsTr("The node is still catching up.")
@@ -582,7 +603,9 @@ Rectangle {
             return LogosNotice.Error
         if (root.backend && root.backend.configState === BlockchainBackend.ConfigStale)
             return LogosNotice.Info
-        if (root.backend && root.backend.configState === BlockchainBackend.ConfigUnreadable)
+        if (root.backend && (root.backend.configState === BlockchainBackend.ConfigUnreadable
+                             || root.backend.configState === BlockchainBackend.ConfigKeystoreMissing
+                             || root.backend.configState === BlockchainBackend.ConfigNewer))
             return LogosNotice.Error
         if (root.backend && root.backend.status === BlockchainBackend.Error)
             return LogosNotice.Error
@@ -675,6 +698,8 @@ Rectangle {
         property bool claimBusy: false
         property bool claimSuccess: false
         property string claimMessage: ""
+        // The auto-claim switch's own failures; manual claim keeps claimMessage.
+        property string autoClaimMessage: ""
 
         // Whether the open wizard run is creating a second node rather than
         // configuring the current one.
@@ -718,21 +743,17 @@ Rectangle {
         function setAutoClaim(enabled) {
             if (!root.backend)
                 return
-            _d.claimMessage = ""
+            _d.autoClaimMessage = ""
             logos.watch(
                 enabled ? root.backend.powStartAutoClaim() : root.backend.powStopAutoClaim(),
                 function(result) {
                     if (!result.success) {
-                        _d.claimSuccess = false
-                        _d.claimMessage = enabled
+                        _d.autoClaimMessage = enabled
                             ? qsTr("Could not turn auto-claim on: %1").arg(_d.errorText(result.error))
                             : qsTr("Could not turn auto-claim off: %1").arg(_d.errorText(result.error))
                     }
                 },
-                function(error) {
-                    _d.claimSuccess = false
-                    _d.claimMessage = _d.errorText(error)
-                }
+                function(error) { _d.autoClaimMessage = _d.errorText(error) }
             )
         }
 
@@ -850,31 +871,6 @@ Rectangle {
                 function(error) { persistOnly(String(error)) })
         }
 
-        // ---- Settings: database reset (windows.13) ----
-        property bool resetBusy: false
-        property string resetMessage: ""
-        property bool resetOk: false
-        function resetDatabase() {
-            if (!root.backend || typeof root.backend.resetDatabase !== "function")
-                return
-            _d.resetBusy = true
-            _d.resetMessage = ""
-            logos.watch(root.backend.resetDatabase(),
-                function(r) {
-                    _d.resetBusy = false
-                    _d.resetOk = r.success
-                    if (r.success) {
-                        var v = r.value || {}
-                        _d.resetMessage = qsTr("Deleted %1 (%2 MB). Keys and config were not touched. Start the node to re-sync.")
-                            .arg(String(v.deleted || "")).arg(Math.round(Number(v.freedMb || 0)))
-                            + (v.leftover ? " " + qsTr("Could not remove the emptied folder %1; delete it by hand.").arg(String(v.leftover)) : "")
-                    } else {
-                        _d.resetMessage = String(r.error || "")
-                    }
-                },
-                function(e) { _d.resetBusy = false; _d.resetOk = false; _d.resetMessage = String(e) })
-        }
-
         // ---- Built-in LEZ account (windows.13) ----
         property var lez: ({ exists: false })
         property string lezError: ""
@@ -940,8 +936,19 @@ Rectangle {
             root.backend.stopBlockchain()
         }
 
-        // An empty address lets the node pay whichever target is furthest below
-        // its threshold, which is the same choice auto-claim makes.
+        function saveAutoClaimTargets(targets) {
+            if (!root.backend)
+                return
+            logos.watch(
+                root.backend.powConfigureAndRestart(JSON.stringify({ auto_claim_targets: targets })),
+                function(result) {
+                    if (result.success)
+                        miningView.autoClaimSetupFinished()
+                    else
+                        miningView.autoClaimSetupFailed(_d.errorText(result.error))
+                },
+                function(error) { miningView.autoClaimSetupFailed(_d.errorText(error)) })
+        }
         function claimPowRewards(addressHex) {
             if (!root.backend)
                 return
@@ -1168,11 +1175,8 @@ Rectangle {
                             root.backend.stopBlockchain()
                             return
                         }
-                        if (root.backend.configState === BlockchainBackend.ConfigStale
-                                || root.backend.configState === BlockchainBackend.ConfigUnreadable) {
-                            configUpgradeDialog.rearm()
-                            return
-                        }
+                        // A refused config is tried again too: the file may have
+                        // been fixed since, and if not the dialog comes back.
                         root.backend.startBlockchain()
                     }
                 }
@@ -1237,12 +1241,18 @@ Rectangle {
 
                 // ---- Section 0: Node ----
                 NodeDashboardView {
+                    objectName: "nodeDashboard"
                     status: root.backend ? root.backend.status : -1
                     connected: root.ready && root.backend !== null
                     moduleReachable: root.moduleReachable
                     everConnected: root.everReady
                     statusMessage: monitor.error
                                    || (root.backend ? root.backend.lastErrorMessage : "")
+                    offerDatabaseReset: !!root.backend && root.moduleReachable
+                                        && root.backend.databaseDamaged
+                                        && root.backend.nodeDataDir.length > 0
+                    onResetDatabaseRequested: if (root.backend)
+                                                  resetDatabaseDialog.ask(root.backend.nodeDataDir)
                     nodeRecovering: !!root.backend && root.backend.nodeRecovering
                     infoJson: monitor.infoJson
                     timeInfoJson: monitor.timeInfoJson
@@ -1401,6 +1411,7 @@ Rectangle {
                     nodeOffReason: root.nodeOffReason
                     accountsModel: root.accountsModel
                     accountRows: root.backend ? root.backend.accountRows : []
+                    accountBalances: root.backend ? root.backend.accountBalances : ({})
                     nodeRunning: opPage.nodeRunning
                     lezChannelId: root.backend ? root.backend.lezChannelId : ""
                     // The key folder (config folder), not the chain db.
@@ -1511,11 +1522,13 @@ Rectangle {
                             root.backend.getNotes(addressHex, optionalTipHex),
                             function(result) {
                                 if (result.success)
-                                    walletView.setNotes(result.value)
+                                    walletView.setNotes(addressHex, result.value)
                                 else
-                                    walletView.setNotesError(_d.errorText(result.error))
+                                    walletView.setNotesError(addressHex, _d.errorText(result.error))
                             },
-                            function(error) { walletView.setNotesError(_d.errorText(error)) }
+                            function(error) {
+                                walletView.setNotesError(addressHex, _d.errorText(error))
+                            }
                         )
                     }
                     onSubmitRequested: function(channelIdHex, inputNoteIdHexes, metadataBase58, changePublicKeyHex, fundingPublicKeyHexes, maxTxFee, optionalTipHex) {
@@ -1662,10 +1675,12 @@ Rectangle {
                         autoClaimTick: root.backend ? root.backend.autoClaimTick : 0
                         autoClaimTickUnit: root.backend ? root.backend.autoClaimTickUnit : ""
                         claimTargets: root.backend ? root.backend.powClaimTargets : []
+                        accountBalances: root.backend ? root.backend.accountBalances : ({})
 
                         claimBusy: _d.claimBusy
                         claimSuccess: _d.claimSuccess
                         claimMessage: _d.claimMessage
+                        autoClaimMessage: _d.autoClaimMessage
 
                         synced: monitor.synced
                         cpuCount: root.backend ? root.backend.cpuCount : 1
@@ -1682,6 +1697,9 @@ Rectangle {
                         Component.onCompleted: _d.loadPowConfig()
 
                         onClaimRequested: function(addressHex) { _d.claimPowRewards(addressHex) }
+                        onAutoClaimTargetsSaveRequested: function(targets) {
+                            _d.saveAutoClaimTargets(targets)
+                        }
                         onAutoClaimToggled: function(enabled) { _d.setAutoClaim(enabled) }
                         onHistoryPendingOnlyChanged: function(pendingOnly) {
                             if (root.backend)
@@ -1722,9 +1740,13 @@ Rectangle {
                         userConfig: root.backend ? root.backend.userConfig : ""
                         deploymentConfig: root.backend ? root.backend.deploymentConfig : ""
                         useGeneratedConfig: root.backend ? root.backend.useGeneratedConfig : false
-                        canChange: !opPage.canStop
+                        canChange: !opPage.canStop && !opPage.stopping
                         nodeRunning: root.nodeRunning
                         nodeDataDir: root.backend ? root.backend.nodeDataDir : ""
+                        nodeStopping: opPage.stopping
+                        databaseResetError: root.backend ? root.backend.databaseResetError : ""
+                        onResetDatabaseRequested: if (root.backend)
+                                                      resetDatabaseDialog.ask(root.backend.nodeDataDir)
                         nodeKeystorePath: root.backend ? root.backend.nodeKeystorePath : ""
                         onBackupKeystoreRequested: function(destinationPath) {
                         if (!root.backend) return
@@ -1764,10 +1786,6 @@ Rectangle {
                         root.backend.deploymentConfig = path
                     }
                     configDir: root.configFolder
-                    resetBusy: _d.resetBusy
-                    resetMessage: _d.resetMessage
-                    resetOk: _d.resetOk
-                    onResetDatabaseRequested: _d.resetDatabase()
                     lezAccountExists: !!_d.lez && _d.lez.exists === true
                     lezAccountPath: (_d.lez && _d.lez.path) ? _d.lez.path : ""
                     lezBackedUp: !!_d.lez && _d.lez.backed_up === true

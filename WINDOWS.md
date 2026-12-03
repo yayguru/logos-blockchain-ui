@@ -14,11 +14,13 @@ You get the node, PoW mining, a wallet (transfer, LEZ bridge, inscriptions) and 
 | What | File to download | Where |
 |---|---|---|
 | Node (module) | `blockchain_module-0.4.0-windows-x86_64.lgx` | newest `v0.4.0-windows.N` on [module releases](https://github.com/yayguru/logos-blockchain-module/releases) |
-| App (UI) | `blockchain_ui-0.4.0-windows-x86_64.lgx` | newest `v0.4.0-windows.N` on [UI releases](https://github.com/yayguru/logos-blockchain-ui/releases) |
+| App (UI) | `blockchain_ui-0.4.1-windows-x86_64.lgx` (older releases: `blockchain_ui-0.4.0-…`) | newest `v0.4.1-windows.N` (or `v0.4.0-windows.N`) on [UI releases](https://github.com/yayguru/logos-blockchain-ui/releases) |
 
 Each UI release says which module it needs. You also need **Logos Basecamp 0.4.0** for Windows
 ([`logos-basecamp-0.4.0-x86_64-setup.exe`](https://github.com/logos-co/logos-basecamp/releases/tag/0.4.0), installs per user to `%LOCALAPPDATA%\Programs\Logos Basecamp`).
 The 0.4.0 packages run the Logos testnet 0.4.0 node (needed for the network upgrade on 7 December 2026).
+UI `0.4.1-windows.N` is the official Blockchain app UI 0.4.1 plus the Windows additions; it runs on the same node,
+module `v0.4.0-windows.2` (official blockchain_module 0.4.0), so nothing about the node changes.
 Optional: check a download against the release's `SHA256SUMS`:
 
 ```powershell
@@ -222,6 +224,21 @@ The page therefore does not start a new deposit while one sent from it is not ye
 
 A deposit with 34-byte metadata, or one to the old-style account id, is accepted on L1 but never credited. The tokens sit in the LEZ channel.
 Recovering them needs the recipient key and the LEZ side; this build does not touch them.
+
+### UI 0.4.1-windows.1: official 0.4.1 merged
+
+The official Blockchain app UI 0.4.1 (tag `0.4.1`, logos-blockchain/logos-blockchain-ui `317d288`) is merged in:
+
+* **Auto-claim from the Mining tab**: *Set up* opens the targets editor there; each target row names the account that gets paid. The manual claim box is hidden while auto-claim is on.
+* **Reset the database from the app**: Settings › *Reset the database* › **Reset and restart**, or the Node page when the database fails.
+  A confirmation names the folder. The app stops the node, deletes only that `db*` folder and starts the node again (it re-syncs from peers; unclaimed PoW tickets are lost).
+  The Windows build adds checks: it deletes only if every file in the folder is a RocksDB file and `CURRENT` is there, and it moves the folder aside first, so a file still held open on Windows means *nothing* is deleted.
+  The old windows.13 *Reset database* switch is replaced by this.
+* **Dashboard: Total stake** across all keys (no single address any more); the Windows *+X ageing* hint stays.
+* **Clearer errors**: config problems say how to get going again; the app says when the node stopped on its own.
+* Balances, notes and account order display correctly (accounts are picked by address, not by row).
+
+Same node: module `v0.4.0-windows.2` (official blockchain_module 0.4.0) — no module update. Not related to the 7 December network upgrade.
 
 ### LEZ Send (UI 0.4.0-windows.8+, LEZ 0.4 only)
 

@@ -41,6 +41,10 @@ ColumnLayout {
     property bool claimBusy: false
     property bool claimSuccess: false
     property string claimMessage: ""
+    property string autoClaimMessage: ""
+    property string claimAccount: ""
+    readonly property string claimAddress: accountCombo.currentIndex >= 0
+                                           ? String(accountCombo.currentValue || "") : ""
 
     // ---- PoW runtime state ----
     property bool miningActive: false
@@ -57,9 +61,31 @@ ColumnLayout {
     // Rows of { address, thresholdLepta, balanceLepta, balanceKnown, reached,
     // noCap }.
     property var claimTargets: []
+    property var accountBalances: ({})
+    // The running node says it has nothing to auto-claim to, so auto-claim
+    // can't turn on until it has.
+    readonly property bool noAutoClaimTargets:
+        root.nodeRunning && root.powStatusKnown && root.claimTargets.length === 0
 
     signal claimRequested(string addressHex)
+    signal autoClaimTargetsSaveRequested(var targets)
+
+    // The page reports back on a save from the setup dialog.
+    function autoClaimSetupFailed(message) {
+        autoClaimSetupDialog.busy = false
+        autoClaimSetupDialog.errorMessage = message
+    }
+    function autoClaimSetupFinished() {
+        autoClaimSetupDialog.busy = false
+        autoClaimSetupDialog.close()
+    }
     signal autoClaimToggled(bool enabled)
+    // Set only when the node refused a toggle, whose switch would otherwise stay
+    // where it was put.
+    onAutoClaimMessageChanged: {
+        if (root.autoClaimMessage.length > 0)
+            autoClaimSwitch.checked = Qt.binding(function() { return root.autoClaimArmed })
+    }
 
     // ---- Claim history ----
     // Remoted ClaimsModel scoped to mining. Null until the replica resolves.
@@ -97,8 +123,6 @@ ColumnLayout {
     QtObject {
         id: d
 
-        property string selectedAddress: ""
-
         function safeParse(text) {
             try { return text && text.length > 0 ? JSON.parse(text) : null }
             catch (e) { return null }
@@ -118,11 +142,10 @@ ColumnLayout {
                        .arg(root.soonestExpirySlots)
         }
 
-        // The friendly name the claim combo uses for the same address.
-        function accountLabel(address) {
+        function accountName(address) {
             for (var i = 0; i < root.accounts.length; ++i) {
                 if (root.accounts[i].address === address)
-                    return root.accounts[i].label || ""
+                    return root.accounts[i].name || root.accounts[i].roleLabel || ""
             }
             return ""
         }
@@ -140,12 +163,11 @@ ColumnLayout {
                 return qsTr("This node's module does not report auto-claim's state, so the "
                             + "switch shows what was last asked for.")
             if (root.claimTargets.length === 0)
-                return qsTr("No auto-claim targets configured — add them under "
-                            + "pow.auto_claim.targets in the config, then restart the node.")
+                return qsTr("Auto-claim is off: no account is set for it to pay. Switch it on "
+                            + "to choose one.")
             if (root.autoClaimSelfDisarmed)
                 return qsTr("Every target has reached the balance it stops at, so the node "
-                            + "turns auto-claim off again as soon as it is switched on. Raise "
-                            + "a threshold in the config's pow section to resume.")
+                            + "turned auto-claim off. Switch it on to change the targets.")
             if (root.autoClaimArmed && !root.miningActive)
                 return qsTr("On, but there is nothing to claim until mining is running.")
             return ""
@@ -445,9 +467,8 @@ ColumnLayout {
         title: qsTr("Nothing is claiming these tickets")
         message: root.autoClaimSelfDisarmed
                  ? qsTr("Auto-claim is off and every claim target has already reached the "
-                        + "balance it stops at, so switching it on would stop it again at "
-                        + "once. Tickets expire unclaimed until a threshold is raised or "
-                        + "you claim by hand below.")
+                        + "balance it stops at. Tickets expire unclaimed until you switch "
+                        + "auto-claim on below and change the targets, or claim by hand.")
                  : qsTr("Mining is on and auto-claim is off. Tickets expire unclaimed "
                         + "until auto-claim is switched on below or you claim by hand.")
     }
@@ -493,17 +514,21 @@ ColumnLayout {
             font.pixelSize: Theme.typography.secondaryText
         }
 
-        // With no target the node refuses to arm and the switch would snap back,
-        // so it can only be turned off then. A module without pow_status reports
-        // no targets at all, which is not the same as having none.
+        // Switched on with no target, or with every target already reached, it
+        // would do nothing or turn straight back off, so it asks for targets.
         LogosSwitch {
+            id: autoClaimSwitch
             objectName: "autoClaimSwitch"
             checked: root.autoClaimArmed
-            enabled: root.nodeRunning
-                     && (root.chainOnline || root.powStatusKnown)
-                     && (root.autoClaimArmed || !root.powStatusKnown
-                         || root.claimTargets.length > 0)
-            onToggled: root.autoClaimToggled(checked)
+            enabled: root.nodeRunning && (root.chainOnline || root.powStatusKnown)
+            onToggled: {
+                if (checked && (root.noAutoClaimTargets || root.autoClaimSelfDisarmed)) {
+                    autoClaimSwitch.checked = Qt.binding(function() { return root.autoClaimArmed })
+                    needsTargetsDialog.ask(root.autoClaimSelfDisarmed)
+                    return
+                }
+                root.autoClaimToggled(checked)
+            }
         }
     }
 
@@ -518,6 +543,90 @@ ColumnLayout {
         font.pixelSize: Theme.typography.secondaryText
     }
 
+    LogosSelectableText {
+        objectName: "autoClaimResultText"
+        Layout.fillWidth: true
+        wrapMode: TextEdit.Wrap
+        visible: root.autoClaimMessage.length > 0
+        text: root.autoClaimMessage
+        font.pixelSize: Theme.typography.secondaryText
+        color: Theme.palette.error
+    }
+
+    LogosDialog {
+        id: needsTargetsDialog
+        objectName: "autoClaimNeedsTargets"
+
+        property bool everyTargetReached: false
+        property var targets: []
+
+        function ask(everyTargetReached) {
+            needsTargetsDialog.everyTargetReached = everyTargetReached
+            needsTargetsDialog.targets = root.claimTargets.map(function(target) {
+                return { public_key: target.address, threshold: target.thresholdLepta }
+            })
+            needsTargetsDialog.open()
+        }
+
+        readonly property Item hostOverlay: Overlay.overlay
+        parent: hostOverlay
+        anchors.centerIn: parent
+        modal: true
+        width: hostOverlay ? Math.min(480, hostOverlay.width - 2 * Theme.spacing.xxlarge) : 480
+
+        title: needsTargetsDialog.everyTargetReached ? qsTr("Change the targets first")
+                                           : qsTr("Set up auto-claim first")
+
+        contentItem: ColumnLayout {
+            LogosText {
+                Layout.fillWidth: true
+                text: needsTargetsDialog.everyTargetReached
+                      ? qsTr("Every account auto-claim pays already holds its threshold, so "
+                             + "it would turn straight back off. Raise a threshold or add an "
+                             + "account.")
+                      : qsTr("Auto-claim needs an account to pay. Choose one, and the node "
+                             + "restarts to pick it up.")
+                wrapMode: Text.WordWrap
+                color: Theme.palette.textSecondary
+                font.pixelSize: Theme.typography.secondaryText
+            }
+        }
+
+        leftActions: [
+            LogosButton {
+                objectName: "autoClaimNeedsTargetsCancel"
+                text: qsTr("Cancel")
+                onClicked: needsTargetsDialog.close()
+            }
+        ]
+        rightActions: [
+            LogosButton {
+                objectName: "autoClaimNeedsTargetsGo"
+                variant: LogosButton.Variant.Primary
+                text: needsTargetsDialog.everyTargetReached ? qsTr("Change targets") : qsTr("Set up")
+                onClicked: {
+                    needsTargetsDialog.close()
+                    if (needsTargetsDialog.everyTargetReached)
+                        autoClaimSetupDialog.begin(needsTargetsDialog.targets)
+                    else
+                        autoClaimSetupDialog.begin()
+                }
+            }
+        ]
+    }
+
+    AutoClaimSetupDialog {
+        id: autoClaimSetupDialog
+        objectName: "autoClaimSetupDialog"
+        accounts: root.accounts
+        balances: root.accountBalances
+        onSaveRequested: function(targets) {
+            autoClaimSetupDialog.busy = true
+            autoClaimSetupDialog.errorMessage = ""
+            root.autoClaimTargetsSaveRequested(targets)
+        }
+    }
+
     Repeater {
         model: root.claimTargets
 
@@ -526,15 +635,16 @@ ColumnLayout {
 
             required property var modelData
 
-            readonly property string accountLabel: d.accountLabel(targetRow.modelData.address)
+            readonly property string accountName: d.accountName(targetRow.modelData.address)
 
             Layout.fillWidth: true
             spacing: Theme.spacing.small
 
             LogosText {
                 Accessible.name: text
-                visible: targetRow.accountLabel.length > 0
-                text: targetRow.accountLabel
+                objectName: "claimTargetAccount"
+                visible: targetRow.accountName.length > 0
+                text: targetRow.accountName
                 font.pixelSize: Theme.typography.secondaryText
                 color: Theme.palette.textSecondary
             }
@@ -577,72 +687,71 @@ ColumnLayout {
     }
 
     // ---- Manual claim ----
-    LogosText {
-        Accessible.name: text
-        Layout.topMargin: Theme.spacing.small
-        text: qsTr("Manual claim")
-        font.pixelSize: Theme.typography.subtitleText
-        font.weight: Theme.typography.weightMedium
-    }
-
-    LogosText {
-        Accessible.name: text
+    // Hidden while auto-claim is on: it takes every ready ticket on each tick,
+    // so a manual claim would almost always find none left.
+    ColumnLayout {
+        objectName: "manualClaimSection"
         Layout.fillWidth: true
-        wrapMode: Text.WordWrap
-        text: qsTr("Pays the tickets mined so far. Leave the account unset to let the node pay "
-                   + "whichever claim target is furthest below its threshold — the same choice "
-                   + "auto-claim makes.")
-        font.pixelSize: Theme.typography.secondaryText
-        color: Theme.palette.textSecondary
-    }
+        visible: !root.autoClaimArmed
+        spacing: root.spacing
 
-    RowLayout {
-        Layout.fillWidth: true
-        spacing: Theme.spacing.small
-
-        LogosComboBox {
-            id: accountCombo
-            objectName: "claimAccountCombo"
-            Layout.fillWidth: true
-            enabled: root.nodeRunning && !root.claimBusy
-            textRole: "label"
-            valueRole: "address"
-            model: root.accounts
-            currentIndex: -1
-            displayText: currentIndex < 0
-                         ? qsTr("Let the node choose")
-                         : currentText
-            onActivated: d.selectedAddress = accountCombo.currentValue
+        LogosText {
+            Layout.topMargin: Theme.spacing.small
+            text: qsTr("Manual claim")
+            font.pixelSize: Theme.typography.subtitleText
+            font.weight: Theme.typography.weightMedium
         }
 
-        LogosButton {
-            objectName: "clearClaimAccountButton"
-            text: qsTr("Clear")
-            visible: accountCombo.currentIndex >= 0
-            enabled: !root.claimBusy
-            onClicked: {
-                accountCombo.currentIndex = -1
-                d.selectedAddress = ""
+        LogosText {
+            Layout.fillWidth: true
+            wrapMode: Text.WordWrap
+            text: qsTr("Pays the tickets mined so far into the account you pick.")
+            font.pixelSize: Theme.typography.secondaryText
+            color: Theme.palette.textSecondary
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Theme.spacing.small
+
+            AccountComboBox {
+                id: accountCombo
+                objectName: "claimAccountCombo"
+                Layout.fillWidth: true
+                enabled: root.nodeRunning && !root.claimBusy
+                model: root.accounts
+                address: root.claimAccount
+                onPicked: function(address) { root.claimAccount = address }
+                displayText: currentIndex >= 0 ? currentText : qsTr("Pick the account to pay")
+            }
+
+            LogosButton {
+                objectName: "clearClaimAccountButton"
+                text: qsTr("Clear")
+                visible: accountCombo.currentIndex >= 0
+                enabled: !root.claimBusy
+                onClicked: root.claimAccount = ""
+            }
+
+            LogosButton {
+                objectName: "claimNowButton"
+                variant: LogosButton.Variant.Primary
+                text: root.claimBusy ? qsTr("Claiming…") : qsTr("Claim")
+                enabled: root.nodeRunning && !root.claimBusy && root.claimableTickets > 0
+                         && root.claimAddress.length > 0
+                onClicked: root.claimRequested(root.claimAddress)
             }
         }
 
-        LogosButton {
-            objectName: "claimNowButton"
-            variant: LogosButton.Variant.Primary
-            text: root.claimBusy ? qsTr("Claiming…") : qsTr("Claim")
-            enabled: root.nodeRunning && !root.claimBusy && root.claimableTickets > 0
-            onClicked: root.claimRequested(d.selectedAddress)
+        LogosSelectableText {
+            Layout.fillWidth: true
+            objectName: "claimResultText"
+            wrapMode: TextEdit.Wrap
+            visible: root.claimMessage.length > 0
+            text: root.claimMessage
+            font.pixelSize: Theme.typography.secondaryText
+            color: root.claimSuccess ? Theme.palette.success : Theme.palette.error
         }
-    }
-
-    LogosSelectableText {
-        Layout.fillWidth: true
-        objectName: "claimResultText"
-        wrapMode: TextEdit.Wrap
-        visible: root.claimMessage.length > 0
-        text: root.claimMessage
-        font.pixelSize: Theme.typography.secondaryText
-        color: root.claimSuccess ? Theme.palette.success : Theme.palette.error
     }
 
     // ---- Claim history ----

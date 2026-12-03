@@ -26,6 +26,8 @@ Item {
     property bool moduleReachable: true
     property bool everConnected: false
     property string statusMessage: ""
+    property bool offerDatabaseReset: false
+    signal resetDatabaseRequested()
     property bool nodeRecovering: false
     // get_cryptarchia_info payload, polled by BlockchainView.
     property string infoJson: ""
@@ -275,8 +277,7 @@ Item {
             // First, so a narrow tile elides the note count, not this.
             if (ageingLepta > 0)
                 parts.push(qsTr("+%1 ageing").arg(Units.compactPlain(String(ageingLepta))))
-            if (root.stakeAddresses.length === 1)
-                parts.push(shorten(root.stakeAddresses[0]))
+            // 0.4.1: total across all keys; no single address (it is not one).
             parts.push(qsTr("%n note(s)", "", root.stakeNoteCount))
             if (root.stakeAddresses.length > 1)
                 parts.push(qsTr("%n key(s)", "", root.stakeAddresses.length))
@@ -693,7 +694,7 @@ Item {
 
                         RowLayout {
                             Layout.fillWidth: false
-                            Layout.alignment: Qt.AlignVCenter
+                            Layout.alignment: Qt.AlignTop
                             spacing: 0
 
                             LogosText {
@@ -767,6 +768,15 @@ Item {
                                 wrapMode: Text.WordWrap
                                 horizontalAlignment: Text.AlignRight
                             }
+
+                            LogosButton {
+                                objectName: "dashboardResetDatabaseButton"
+                                Layout.alignment: Qt.AlignRight
+                                Layout.topMargin: Theme.spacing.small
+                                visible: root.offerDatabaseReset
+                                text: qsTr("Reset and restart")
+                                onClicked: root.resetDatabaseRequested()
+                            }
                         }
 
                         LogosInfoButton {
@@ -829,24 +839,16 @@ Item {
                     Layout.fillWidth: true
                     Layout.preferredWidth: 1
                     Layout.minimumWidth: d.minTileWidth
-                    label: qsTr("Stake (%1)").arg(Units.SYMBOL)
+                    objectName: "stakeCard"
+                    label: qsTr("Total stake (%1)").arg(Units.SYMBOL)
                     value: root.stakeTotal.length > 0
                            ? Units.formatPlain(root.stakeTotal) : qsTr("—")
                     valueFontSizeMode: Text.HorizontalFit
                     caption: d.stakeCaption
                     labelTrailing: [
                         LogosInfoButton {
-                            title: qsTr("Stake")
+                            title: qsTr("Total stake")
                             dialogContentItem: InfoSections { info: InfoContent.stake }
-                        }
-                    ]
-                    // Only while the caption IS an address — the figure is
-                    // already shown in full, and counts have nothing to copy.
-                    captionTrailing: [
-                        LogosCopyButton {
-                            visible: root.stakeAddresses.length === 1
-                            value: root.stakeAddresses.length === 1
-                                   ? root.stakeAddresses[0] : ""
                         }
                     ]
                 }

@@ -27,6 +27,10 @@ ColumnLayout {
 
     signal downloadRequested(string destinationPath)
 
+    function reset() {
+        savedCheckBox.checked = false
+    }
+
     spacing: Theme.spacing.medium
 
     LogosText {

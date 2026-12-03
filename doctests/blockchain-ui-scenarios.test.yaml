@@ -1,0 +1,3651 @@
+name: "Setup routes, auto-claim and the claim account, scenario by scenario"
+output: blockchain-ui-scenarios.md
+release: ""
+
+intro: |
+  One section per scenario: a config state, what the user does, what they
+  get, and what the next launch shows. Rows are numbered as in the full
+  scenario table, so gaps are scenarios not covered here yet; each joins
+  with its fix.
+
+  Every scenario has its own user folder (`--user-dir`), so the app's saved
+  config path and the blockchain module's data folder start from a known
+  state. Nodes are started with one unreachable TEST-NET peer: the node runs,
+  nothing joins the network. With only an unreachable peer the node gives
+  up catching up and shuts itself down about 20 s after starting, so the
+  restart section uses a node with no peers.
+
+  Two harness rules shape the checks. `wait_for` matches text anywhere in the
+  scene, hidden or not, so it is only used for text that exists in the awaited
+  state alone ("Stop Node", a refusal banner, an exact error). Everything else
+  is an `expect_property` on a named object after a pause, because
+  `expect_property` reads once.
+
+what_you_build: "The `logos-blockchain-ui` standalone app, launched once or twice per scenario."
+
+what_you_learn:
+  - Which auto-claim target each setup route writes, and what the next launch shows
+  - How auto-claim is set up and changed from the Mining tab, and the restart that applies it
+  - What every account picker shows, and what Claim sends, as the account list changes
+
+prerequisites:
+  - |
+    **Nix** with flakes enabled (see [nixos.org](https://nixos.org/download.html)).
+  - "**A Linux or macOS machine.** Everything runs via `QT_QPA_PLATFORM=offscreen`, so no display is required."
+
+sections:
+  - title: "Build the qt-mcp test driver"
+    step: true
+    text: |
+      [`logos-qt-mcp`](https://github.com/logos-co/logos-qt-mcp) attaches to the
+      QML inspector port the standalone app opens.
+    steps:
+      - title: "Build it"
+        run: "nix build 'github:logos-co/logos-qt-mcp' --out-link ./result-mcp"
+        code_block: |
+          nix build 'github:logos-co/logos-qt-mcp' --out-link ./result-mcp
+
+  - title: "Fixtures"
+    step: true
+    text: |
+      A 0.4.0 config and keystore, made with the app (Advanced setup, one
+      TEST-NET peer). The keys are test keys that never held anything. The
+      config template has `@DIR@` where the node's state and logs go, so each
+      scenario gets its own.
+
+      `mk.sh <scenario> <variant>` lays out `/tmp/bcui-scenarios/<scenario>/`:
+      a `node/` folder with the config, and a `user/` folder whose saved config
+      path already points at it, as if picked in an earlier run (`nosettings`
+      leaves the path unset). `datadir.sh <scenario>` prints the blockchain
+      module's data folder, whose name the app makes up on first launch.
+    steps:
+      - title: "Write them"
+        run: |
+          B=/tmp/bcui-scenarios
+          rm -rf "$B" && mkdir -p "$B/fixtures/node-0.4.0"
+          cat > "$B/fixtures/node-0.4.0/keystore.yaml" <<'YAML'
+          public_keys:
+            LeaderFunding: 06d7db1bbd589f48eab1d133de24e84b61976bfb1ba247c979a9759d7c63cd0d
+            BlendZk: f5c8a73d04f0cab01c91437bae7dac5f5fade19571e754fd13b28582d85baf1a
+            NetworkSwarm: 4fb67ff16fbe1303c01a7065314e4364f0c0d8aa60fee619b70f78b755def62e
+            BlendSigning: fb4e30cdbece78a921e649955e43f9f6fc22aa24f29cdecccafb6a9140218e2e
+            PoWClaim: 694dd7952307bb92bad3e431f2cbe486851e5a04034dd0840fe9c1546d18d027
+            SdpFunding: d95a2e43166b9f5a9885874aab28dc3537d3495c3dfb47a383e1aa100ff5722b
+            Stake: 2444e2052c7556c7e935b202751f6966fe9912098f71cb1d3f5538fb37eabb1a
+            VaucherMaster: 0853d6f810ef9c7b8fcf6b34cb643eab9409438aaea00ab565b506cc42ace313
+          secret_keys:
+            LeaderFunding: !Zk cf2e38b4798e706f9ad29758b55de59c01cfc821af101b96b0abc9ec8220a10c
+            NetworkSwarm: !Ed25519 48a94db96a0881c2b4b20f2a2a4afa97d3e114328fc807b9e1eab95d8b3fd7af
+            SdpFunding: !Zk 4c61dd292bc1203311e4b2782e2441afa8880369def12314e8e0c3309bd9ff0b
+            Stake: !Zk 2b7379f395d76d24a3fe0d75b5bda37d65a64d43656644064befac0b4c85f808
+            BlendZk: !Zk 219cf0e87d4c07983c064f2ce3ad1fde843af9b0364d8803a3c2018be039022c
+            BlendSigning: !Ed25519 e32ad4cf3957bf2c00f5c5286362a210dddfe57142f24d9ab0738005e9e4c6dc
+            PoWClaim: !Zk 4e289638ad6ebfe00fb15a5f46514296e5e09d899f803958df6e668df9d4330d
+            VaucherMaster: !Zk 52ba3e6def6f045bcba30d885ab2b2ce199603598b2dfbe24249d8c7f13e641c
+          WARNING: Do not share your secret keys
+          YAML
+          cat > "$B/fixtures/node-0.4.0/user_config.yaml.in" <<'YAML'
+          version: 0.4.0
+          network:
+            backend:
+              initial_peers:
+              - /ip4/203.0.113.10/udp/3000/quic-v1/p2p/12D3KooWh82pJGF9p7kpzb6eU326EFZf2cDnimbTFVeJtx1qtBmU
+          cryptarchia:
+            network:
+              bootstrap:
+                ibd:
+                  peers:
+                  - 12D3KooWh82pJGF9p7kpzb6eU326EFZf2cDnimbTFVeJtx1qtBmU
+          tracing:
+            logger:
+              file:
+                directory: @DIR@/logs
+          state:
+            base_folder: @DIR@/state
+          YAML
+          mkdir -p "$B/fixtures/node-0.3.4"
+          # Real node 0.3.4 output (blockchain-ui 0.3.4/0.3.5): `init-config` with the
+          # arguments the module passed, plus the pow block 0.3.5's Quick start merged in.
+          cat > "$B/fixtures/node-0.3.4/keystore.yaml" <<'YAML'
+          public_keys:
+            VaucherMaster: a4f1a33e14eec2c2264cd361e677de54b1eabf1eb8f915169a55df94388e1519
+            BlendZk: 4bd830496096aebbfd0aa4f53f0374bc16c771d7310c6c6a57ab0e746dd5de08
+            PoWClaim: 8905f398aaf02035359458830f7acd1a57dc1602bcb4d544f230737b1421282c
+            SdpFunding: e50a571cb4e67da67b3c427e55a80151d142112857018acede03e4ff8aacd015
+            Stake: c7594029d33c0b344da4a764f05869a1f886f2c61c8ed6e554c427fa57c96f2a
+            LeaderFunding: 21aa3c4ec56d715027a93d5ff392e77a0b9933349419f3c0fbd41eceacec9f16
+            BlendSigning: 9cb43a39e637c4585fa8df4a4b747e4c2fc010f4a940c6dbecc3fbed6841f297
+            NetworkSwarm: ee46a609e817b540b73718a52d6ea52be0354c276ef75c49f049f3bb642a76e7
+          secret_keys:
+            NetworkSwarm: !Ed25519 2c5c89a7d317775aafebb8dad56b9e5ce4666d094aa538e026fe77673dcbc8f0
+            BlendSigning: !Ed25519 296e804deb076fa5a61e0aeae91bb914eb215cc4a51b08fee5172419f6c32487
+            PoWClaim: !Zk 2a3dee9e824eac1bd68343067d8e4279dc5709d4969ad7ed14803d59fef7e31f
+            SdpFunding: !Zk 5a6b4af24d32409ca918166b9ddf389bca6c8500eaeca8db02e2ec02d8371c17
+            BlendZk: !Zk 44e0e836dee94fc1ea061e1ee605159af34453ebd8f083f489c67b82e370cd12
+            VaucherMaster: !Zk 191479b7bae12984147eab97f5cc51233b93355b01709738bc68d30117a73830
+            LeaderFunding: !Zk 9e4f36d270b9496019d591a4ba680aedfc2e17d0f304d5a99d59eff9b1a5901a
+            Stake: !Zk 4d38a80099508d5dbe4cf0d55b2a75f55bef70bb896a35893c74af94091df72a
+          WARNING: Do not share your secret keys
+          YAML
+          cat > "$B/fixtures/node-0.3.4/user_config.yaml.in" <<'YAML'
+          network:
+            backend:
+              initial_peers:
+              - /ip4/203.0.113.10/udp/3000/quic-v1/p2p/12D3KooWh82pJGF9p7kpzb6eU326EFZf2cDnimbTFVeJtx1qtBmU
+          cryptarchia:
+            network:
+              bootstrap:
+                ibd:
+                  peers:
+                  - 12D3KooWh82pJGF9p7kpzb6eU326EFZf2cDnimbTFVeJtx1qtBmU
+          tracing:
+            logger:
+              file:
+                directory: @DIR@/logs
+          state:
+            base_folder: @DIR@/state
+          pow:
+            mining:
+              max_threads: 1
+              max_tickets_per_block: 1
+            auto_claim:
+              tick:
+                unit: seconds
+                value: 10
+          YAML
+          mkdir -p "$B/fixtures/node-0.3.0"
+          # Real node 0.3.0 output (blockchain-ui 0.3.1/0.3.2): a full config, keys inline.
+          cat > "$B/fixtures/node-0.3.0/keystore.yaml" <<'YAML'
+          public_keys:
+            LeaderFunding: a67e6848aa5548e5a97791c51bc404933174c94f72f3b17ee1115a68483bb720
+            BlendSigning: e85ac482530c1b7bbded44b9a8e8fb9329dda12a4da47a47ce852c906c7896f7
+            BlendZk: cfa7cf3b6ed8f54728009cc67697e8cc25c1e127b0322b4e0967995e8f9d6a1d
+            VaucherMaster: 9ceac7b2de88f838d66d8e2938f1d7335cb2eb33b8965607d275198ec0528c1a
+            SdpFunding: 2a3127fd955c44ff4ab57f0c342ad2a22d228781cc8bb0ca21849ce1637c9605
+            PoWClaim: 1c488910b8cce6760e703dd2df1a451d7ff7b34b5f02fdfdb46158acf89f3105
+            NetworkSwarm: 329c0bee3e48d0bfda56e9cf059ff0023d2db72d7563c601b4d68721a5acc2e6
+            Stake: 4e2ff06419fb1c2fd8ed831f5ec05c2316346cf03f91a510f10cc7378dcb141d
+          secret_keys:
+            SdpFunding: !Zk 76fa8dff99799feb3da0ba56eeecaa4026988b4b4efc62db2afe62673e47c42d
+            VaucherMaster: !Zk ab1d13aab017766ac39570da0560eb6e242850dcd0f03a90c283e467335a8229
+            Stake: !Zk 7e0c93afdb1954d918fae03d46311544779c7e0f94d142cbb8f941ad79b2cd2c
+            BlendZk: !Zk 7f148f24abcc8f635ad0e431bedef9628af1accc5fffd8fedcd05401a4270107
+            NetworkSwarm: !Ed25519 632d46da727f29d91db07a4cb7e0fa5da687362637554afbf8e4f24114aee857
+            BlendSigning: !Ed25519 20dd892c90b2911053ebab5919b98a282e0767370b4e08932f452c215893d69d
+            PoWClaim: !Zk 81112f0ce39856ee97e5fc1b02eccafa078582f931bdb226a688f0fb165c6b2f
+            LeaderFunding: !Zk 17681590de33e428c5ee421f1844087827327d899dc3a05e9a636e56d6a1831d
+          WARNING: Do not share your secret keys
+          YAML
+          cat > "$B/fixtures/node-0.3.0/user_config.yaml.in" <<'YAML'
+          network:
+            backend:
+              swarm:
+                host: 0.0.0.0
+                port: 3000
+                node_key: 632d46da727f29d91db07a4cb7e0fa5da687362637554afbf8e4f24114aee857
+                gossipsub:
+                  history_length: 5
+                  history_gossip: 3
+                  mesh_n: 6
+                  mesh_n_low: 5
+                  mesh_n_high: 12
+                  retain_scores: 4
+                  gossip_lazy: 6
+                  gossip_factor: 0.25
+                  heartbeat_initial_delay:
+                    secs: 5
+                    nanos: 0
+                  heartbeat_interval:
+                    secs: 1
+                    nanos: 0
+                  fanout_ttl:
+                    secs: 60
+                    nanos: 0
+                  check_explicit_peers_ticks: 300
+                  duplicate_cache_time:
+                    secs: 60
+                    nanos: 0
+                  validate_messages: false
+                  allow_self_origin: false
+                  do_px: false
+                  prune_peers: 0
+                  prune_backoff:
+                    secs: 60
+                    nanos: 0
+                  unsubscribe_backoff:
+                    secs: 10
+                    nanos: 0
+                  backoff_slack: 1
+                  flood_publish: true
+                  graft_flood_threshold:
+                    secs: 10
+                    nanos: 0
+                  mesh_outbound_min: 2
+                  opportunistic_graft_ticks: 60
+                  opportunistic_graft_peers: 2
+                  gossip_retransimission: 3
+                  max_messages_per_rpc: null
+                  max_ihave_length: 5000
+                  max_ihave_messages: 10
+                  iwant_followup_time:
+                    secs: 3
+                    nanos: 0
+                  published_message_ids_cache_time:
+                    secs: 10
+                    nanos: 0
+                kademlia:
+                  query_timeout_secs: null
+                  replication_factor: null
+                  parallelism: null
+                  disjoint_query_paths: null
+                  max_packet_size: null
+                  kbucket_inserts: null
+                  caching: null
+                  periodic_bootstrap_interval_secs: null
+                identify:
+                  agent_version: null
+                  interval_secs: null
+                  push_listen_addr_updates: null
+                  cache_size: null
+                  hide_listen_addrs: true
+                chain_sync:
+                  peer_response_timeout: 5000
+                  max_inbound_requests: 10
+                nat:
+                  type: traversal
+                  autonat:
+                    max_candidates: null
+                    probe_interval_millisecs: null
+                    retest_successful_external_addresses_interval:
+                      secs: 60
+                      nanos: 0
+                  mapping:
+                    timeout: '1.000000000'
+                    lease_duration:
+                      secs: 7200
+                      nanos: 0
+                    max_retries: 3
+                    renewal_delay_fraction: 0.8
+                    retry_interval:
+                      secs: 30
+                      nanos: 0
+                  gateway_monitor:
+                    check_interval:
+                      secs: 300
+                      nanos: 0
+              initial_peers:
+              - /ip4/203.0.113.10/udp/3000/quic-v1/p2p/12D3KooWh82pJGF9p7kpzb6eU326EFZf2cDnimbTFVeJtx1qtBmU
+          blend:
+            non_ephemeral_signing_key_id: e85ac482530c1b7bbded44b9a8e8fb9329dda12a4da47a47ce852c906c7896f7
+            core:
+              backend:
+                listening_address: /ip4/0.0.0.0/udp/3400/quic-v1
+                max_dial_attempts_per_peer: 3
+                peering_degree_check_interval: '60.000000000'
+              zk:
+                secret_key_kms_id: cfa7cf3b6ed8f54728009cc67697e8cc25c1e127b0322b4e0967995e8f9d6a1d
+            edge:
+              backend:
+                max_dial_attempts_per_peer_per_message: 1
+                replication_factor: 1
+            abstain_on_failure: false
+          cryptarchia:
+            service:
+              bootstrap:
+                prolonged_bootstrap_period: '3600.000000000'
+                force_bootstrap: false
+                offline_grace_period:
+                  grace_period: '1200.000000000'
+                  state_recording_interval: '60.000000000'
+              sync:
+                block_provider:
+                  batch_size: 1000
+            network:
+              bootstrap:
+                ibd:
+                  peers:
+                  - 12D3KooWh82pJGF9p7kpzb6eU326EFZf2cDnimbTFVeJtx1qtBmU
+                  delay_before_new_download:
+                    secs: 10
+                    nanos: 0
+                  tips_fetch_max_attempts: 3
+                  tips_fetch_min_delay:
+                    secs: 0
+                    nanos: 250000000
+                  tips_fetch_max_delay:
+                    secs: 1
+                    nanos: 0
+                  round_delay:
+                    secs: 1
+                    nanos: 0
+              sync:
+                orphan:
+                  max_orphan_cache_size: 1000
+                  max_rejected_cache_size: 1000
+                tip_poll:
+                  enabled: true
+                  lag_threshold_blocks: 3
+                  max_peers_to_sample: 5
+              network:
+                max_connected_peers_to_try_download: 16
+                max_discovered_peers_to_try_download: 16
+            leader:
+              wallet:
+                max_tx_fee: 18446744073709551615
+                funding_pk: a67e6848aa5548e5a97791c51bc404933174c94f72f3b17ee1115a68483bb720
+          time:
+            backend:
+              server: pool.ntp.org:123
+              client:
+                timeout: '5.000000000'
+                listening_interface: 0.0.0.0
+              update_interval: '15.000000000'
+          sdp:
+            declaration_id: null
+            wallet:
+              max_tx_fee: 18446744073709551615
+              funding_pk: 2a3127fd955c44ff4ab57f0c342ad2a22d228781cc8bb0ca21849ce1637c9605
+            active_message_tracker:
+              status_check_interval_in_tip_changes: 3
+          api:
+            backend:
+              listen_address: 127.0.0.1:8080
+              cors_origins: []
+              timeout: 30
+              max_body_size: 10485760
+              max_concurrent_requests: 500
+          storage:
+            backend:
+              folder_name: ./db
+              read_only: false
+              column_family: blocks
+          kms:
+            backend:
+              keys:
+                2a3127fd955c44ff4ab57f0c342ad2a22d228781cc8bb0ca21849ce1637c9605: !Zk 76fa8dff99799feb3da0ba56eeecaa4026988b4b4efc62db2afe62673e47c42d
+                4e2ff06419fb1c2fd8ed831f5ec05c2316346cf03f91a510f10cc7378dcb141d: !Zk 7e0c93afdb1954d918fae03d46311544779c7e0f94d142cbb8f941ad79b2cd2c
+                a67e6848aa5548e5a97791c51bc404933174c94f72f3b17ee1115a68483bb720: !Zk 17681590de33e428c5ee421f1844087827327d899dc3a05e9a636e56d6a1831d
+                1c488910b8cce6760e703dd2df1a451d7ff7b34b5f02fdfdb46158acf89f3105: !Zk 81112f0ce39856ee97e5fc1b02eccafa078582f931bdb226a688f0fb165c6b2f
+                cfa7cf3b6ed8f54728009cc67697e8cc25c1e127b0322b4e0967995e8f9d6a1d: !Zk 7f148f24abcc8f635ad0e431bedef9628af1accc5fffd8fedcd05401a4270107
+                329c0bee3e48d0bfda56e9cf059ff0023d2db72d7563c601b4d68721a5acc2e6: !Ed25519 632d46da727f29d91db07a4cb7e0fa5da687362637554afbf8e4f24114aee857
+                e85ac482530c1b7bbded44b9a8e8fb9329dda12a4da47a47ce852c906c7896f7: !Ed25519 20dd892c90b2911053ebab5919b98a282e0767370b4e08932f452c215893d69d
+                9ceac7b2de88f838d66d8e2938f1d7335cb2eb33b8965607d275198ec0528c1a: !Zk ab1d13aab017766ac39570da0560eb6e242850dcd0f03a90c283e467335a8229
+          mempool:
+            tx_ttl: '86400.000000000'
+          wallet:
+            known_keys:
+              9ceac7b2de88f838d66d8e2938f1d7335cb2eb33b8965607d275198ec0528c1a: 9ceac7b2de88f838d66d8e2938f1d7335cb2eb33b8965607d275198ec0528c1a
+              a67e6848aa5548e5a97791c51bc404933174c94f72f3b17ee1115a68483bb720: a67e6848aa5548e5a97791c51bc404933174c94f72f3b17ee1115a68483bb720
+              2a3127fd955c44ff4ab57f0c342ad2a22d228781cc8bb0ca21849ce1637c9605: 2a3127fd955c44ff4ab57f0c342ad2a22d228781cc8bb0ca21849ce1637c9605
+              cfa7cf3b6ed8f54728009cc67697e8cc25c1e127b0322b4e0967995e8f9d6a1d: cfa7cf3b6ed8f54728009cc67697e8cc25c1e127b0322b4e0967995e8f9d6a1d
+              1c488910b8cce6760e703dd2df1a451d7ff7b34b5f02fdfdb46158acf89f3105: 1c488910b8cce6760e703dd2df1a451d7ff7b34b5f02fdfdb46158acf89f3105
+              4e2ff06419fb1c2fd8ed831f5ec05c2316346cf03f91a510f10cc7378dcb141d: 4e2ff06419fb1c2fd8ed831f5ec05c2316346cf03f91a510f10cc7378dcb141d
+            voucher_master_key_id: 9ceac7b2de88f838d66d8e2938f1d7335cb2eb33b8965607d275198ec0528c1a
+            pending_note_expiry_blocks: 10
+          pow:
+            mining:
+              max_threads: null
+              max_tickets_per_block: 4
+            auto_claim:
+              targets:
+              - public_key: 1c488910b8cce6760e703dd2df1a451d7ff7b34b5f02fdfdb46158acf89f3105
+                threshold: 18446744073709551615
+              tick:
+                unit: seconds
+                value: 10
+          tracing:
+            logger:
+              file:
+                directory: @DIR@/logs
+                prefix: '1796122721'
+                appender_type: !Rolling
+                  rotation: Hourly
+                  retention: !MaxFiles
+                    max_files: 10
+                  compression: None
+              loki: null
+              gelf: null
+              otlp: null
+              stdout: true
+              stderr: false
+            tracing: None
+            filter: !Env
+              filters:
+                tower: WARN
+                hyper: WARN
+                libp2p_gossipsub: ERROR
+                opentelemetry_sdk: WARN
+                '*': WARN
+                rustls: WARN
+                hyper_util: WARN
+                h2: WARN
+                reqwest: WARN
+                opentelemetry: WARN
+                logos_blockchain: INFO
+                tonic: WARN
+            metrics: None
+            console: None
+            level: INFO
+          state:
+            base_folder: @DIR@/state
+          YAML
+          cat > "$B/mk.sh" <<'SH'
+          # mk.sh <scenario> <variant> [nosettings]
+          set -eu
+          B=/tmp/bcui-scenarios; S="$B/$1"
+          case "$2" in node-*) F="$B/fixtures/$2" ;; *) F="$B/fixtures/node-0.4.0" ;; esac
+          rm -rf "$S"; mkdir -p "$S/node" "$S/user/BlockchainUI"
+          sed "s#@DIR@#$S/node#g" "$F/user_config.yaml.in" > "$S/node/user_config.yaml"
+          cp "$F/keystore.yaml" "$S/node/keystore.yaml"
+          case "$2" in
+            valid|node-0.3.4|node-0.3.0) ;;
+            # A setting this release no longer has: refused as written for an
+            # older release.
+            removed-setting) printf 'legacy_setting: true\n' >> "$S/node/user_config.yaml" ;;
+            no-keystore) rm "$S/node/keystore.yaml" ;;
+            # A typo from editing by hand.
+            garbage) printf 'network: [this is not\n  valid yaml\n' > "$S/node/user_config.yaml" ;;
+            newer) sed -i.orig 's/^version: 0.4.0$/version: 9.9.9/' "$S/node/user_config.yaml"
+                   rm "$S/node/user_config.yaml.orig" ;;
+            # What 0.3.4–0.4.0's Advanced setup left behind: auto-claim off.
+            targets-off) printf 'pow:\n  auto_claim:\n    targets: []\n' >> "$S/node/user_config.yaml" ;;
+            # No peers and a 10 s bootstrap: online about 10 s after Start, and up
+            # until stopped. With the unreachable peer, the node gives up on
+            # catching up and shuts itself down about 20 s after starting.
+            # isolated-off: the same, with auto-claim off (targets: []).
+            # corrupt-db: the same, with a database RocksDB can't open.
+            isolated|isolated-off|corrupt-db) cat > "$S/node/user_config.yaml" <<YAML
+          version: 0.4.0
+          network:
+            backend:
+              initial_peers: []
+          cryptarchia:
+            network:
+              bootstrap:
+                ibd:
+                  peers: []
+            service:
+              bootstrap:
+                prolonged_bootstrap_period: 10s
+          tracing:
+            logger:
+              file:
+                directory: $S/node/logs
+          state:
+            base_folder: $S/node/state
+          pow:
+            mining:
+              max_threads: 1
+              max_tickets_per_block: 1
+          YAML
+              if [ "$2" = isolated-off ]; then
+                printf '  auto_claim:\n    targets: []\n' >> "$S/node/user_config.yaml"
+              fi
+              if [ "$2" = corrupt-db ]; then
+                mkdir -p "$S/node/state/db-v2"
+                printf 'not a manifest name' > "$S/node/state/db-v2/CURRENT"
+              fi ;;
+            # Synthetic: no blockchain-ui release wrote this shape (the node's own
+            # 0.3.2 did). No version, and a duration as bare seconds.
+            v032-shape) sed -i.orig '/^version: 0.4.0$/d' "$S/node/user_config.yaml"
+                        rm "$S/node/user_config.yaml.orig"
+                        printf 'api:\n  backend:\n    timeout: 10\n' >> "$S/node/user_config.yaml" ;;
+            *) echo "mk.sh: unknown variant $2" >&2; exit 2 ;;
+          esac
+          if [ "${3:-}" != nosettings ]; then
+            printf '[General]\nuserConfigPath=%s\n' "$S/node/user_config.yaml" \
+              > "$S/user/BlockchainUI/settings.ini"
+          fi
+          SH
+          cat > "$B/datadir.sh" <<'SH'
+          # datadir.sh <scenario>: the blockchain module's data folder for it.
+          find "/tmp/bcui-scenarios/$1/user/module_data/blockchain_module" \
+            -mindepth 1 -maxdepth 1 -type d | head -1
+          SH
+          ls -R "$B"
+        code_block: |
+          sh /tmp/bcui-scenarios/mk.sh <scenario> valid|targets-off|isolated|isolated-off|removed-setting|no-keystore|garbage|newer|v032-shape|node-0.3.4|node-0.3.0 [nosettings]
+
+  # ── Row 2 ──────────────────────────────────────────────────────────────────
+  - title: "Row 2: no config → Advanced → Generate"
+    step: true
+    text: |
+      Setup → Network → Keys → Fund, config in the data folder. A generated
+      config lists no claim targets, and then the node pays its own default:
+      the keystore's PoWClaim key, up to 2 TestToken. The Fund step starts
+      from exactly that, with auto-claim on, and Start writes what it shows.
+      (Until this fix the switch read the empty file as "off" and Start wrote
+      `targets: []`, which overrides the node's default — issue A.)
+    steps:
+      - title: "Start from nothing"
+        run: "rm -rf /tmp/bcui-scenarios/r2"
+      - title: "First launch: Advanced, generate, through to Start"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r2/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - &loaded
+              name: "The view has loaded"
+              # The inspector answers before the view is built. This title is
+              # on both the welcome screen and the node header.
+              action: wait_for
+              texts: ["Blockchain Node"]
+              timeout: 60000
+            - &advanced
+              name: "Advanced"
+              action: click_object
+              find_by: "objectName"
+              find_value: "advancedSetupButton"
+            - &pause-short
+              name: "(let the screen settle)"
+              action: sleep
+              ms: 800
+            - &generate-card
+              name: "Generate a new config"
+              action: click_object
+              find_by: "objectName"
+              find_value: "setupGenerateCard"
+            - &advance
+              name: "Continue"
+              action: click_object
+              find_by: "objectName"
+              find_value: "onboardingAdvanceButton"
+            - *pause-short
+            - &will-generate
+              name: "The network step will generate"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "onboardingAdvanceButton"
+              property: "text"
+              value: "Generate config"
+            - &test-net-peer
+              name: "One unreachable TEST-NET peer"
+              action: set_text
+              find_by: "objectName"
+              find_value: "networkPeersField"
+              value: "/ip4/203.0.113.10/udp/3000/quic-v1/p2p/12D3KooWh82pJGF9p7kpzb6eU326EFZf2cDnimbTFVeJtx1qtBmU"
+            - *advance
+            - &pause-generate
+              name: "(generating)"
+              action: sleep
+              ms: 15000
+            - &on-keys
+              name: "The keys step"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "onboardingKeysStep"
+              property: "visible"
+              value: true
+            - &ack-keys
+              name: "Confirm the keys are saved"
+              action: click_object
+              find_by: "objectName"
+              find_value: "keysAcknowledgeCheckbox"
+            - *advance
+            - &pause-step
+              name: "(next step)"
+              action: sleep
+              ms: 1500
+            - &on-fund
+              name: "The Fund step"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "onboardingMiningStep"
+              property: "visible"
+              value: true
+            - &auto-claim-on
+              name: "Auto-claim is on"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "onboardingAutoClaimSwitch"
+              property: "checked"
+              value: true
+            - &default-target
+              name: "It pays the node's default, up to 2 TestToken"
+              # Only a target row shows this text (with a non-breaking space).
+              action: wait_for
+              texts: ["to 2\u00a0TestToken"]
+              timeout: 10000
+            - &one-target
+              name: "One target"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "autoClaimTargets"
+              property: "targetCount"
+              value: 1
+            - *advance
+            - &running
+              name: "The node runs"
+              action: wait_for
+              texts: ["Stop Node"]
+              timeout: 60000
+      - title: "On disk: one target, the keystore's PoWClaim key, up to 2 TestToken"
+        run: |
+          set -eu; D=$(sh /tmp/bcui-scenarios/datadir.sh r2); [ -n "$D" ]
+          K=$(sed -n '/^public_keys:/,/^secret_keys:/s/^  PoWClaim: //p' "$D/keystore.yaml"); [ -n "$K" ]
+          test "$(grep -c '^    - public_key:' "$D/user_config.yaml")" -eq 1
+          grep -Fqx "    - public_key: $K" "$D/user_config.yaml"
+          grep -Fqx '      threshold: 2000000000' "$D/user_config.yaml"
+          echo "row 2 on disk: PoWClaim, 2 TestToken"
+        expect_contains: ["row 2 on disk: PoWClaim, 2 TestToken"]
+      - title: "Second launch: the node view, same config, Start works"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r2/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - &on-dashboard
+              name: "Opens on the node, not setup"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "onboardingFlow"
+              property: "visible"
+              value: false
+            - &start
+              name: "Start"
+              action: click_object
+              find_by: "objectName"
+              find_value: "nodeRunButton"
+            - *running
+
+  # ── Rows 2b, 2c ────────────────────────────────────────────────────────────
+  - title: "Row 2b: Advanced → Generate, auto-claim switched off"
+    step: true
+    text: |
+      Switching it off is the one way to say "no auto-claim", and that has to
+      be written: `targets: []`, because leaving the list out keeps the
+      node's default.
+    steps:
+      - title: "Start from nothing"
+        run: "rm -rf /tmp/bcui-scenarios/r2b"
+      - title: "Advanced, generate, switch auto-claim off, Start"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r2b/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *advanced
+            - *pause-short
+            - *generate-card
+            - *advance
+            - *pause-short
+            - *test-net-peer
+            - *advance
+            - *pause-generate
+            - *on-keys
+            - *ack-keys
+            - *advance
+            - *pause-step
+            - *on-fund
+            - *auto-claim-on
+            - name: "Switch auto-claim off"
+              action: click_object
+              find_by: "objectName"
+              find_value: "onboardingAutoClaimSwitch"
+            - *pause-short
+            - name: "It is off"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "onboardingAutoClaimSwitch"
+              property: "checked"
+              value: false
+            - *advance
+            - *running
+      - title: "On disk: `targets: []`"
+        run: |
+          set -eu; D=$(sh /tmp/bcui-scenarios/datadir.sh r2b); [ -n "$D" ]
+          grep -Fqx '    targets: []' "$D/user_config.yaml"
+          echo "row 2b on disk: auto-claim off"
+        expect_contains: ["row 2b on disk: auto-claim off"]
+
+  - title: "Row 2c: Advanced → Generate, a different target"
+    step: true
+    text: |
+      Anything other than the default is written as it is shown: here the
+      default is removed and another account added, with no cap.
+    steps:
+      - title: "Start from nothing"
+        run: "rm -rf /tmp/bcui-scenarios/r2c"
+      - title: "Advanced, generate, replace the target, Start"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r2c/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *advanced
+            - *pause-short
+            - *generate-card
+            - *advance
+            - *pause-short
+            - *test-net-peer
+            - *advance
+            - *pause-generate
+            - *on-keys
+            - *ack-keys
+            - *advance
+            - *pause-step
+            - *on-fund
+            - *default-target
+            - name: "Remove the default"
+              action: click
+              target: "Remove"
+            - *pause-short
+            - name: "No targets left"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "autoClaimTargets"
+              property: "targetCount"
+              value: 0
+            - name: "Pick an account, as arrow-down does"
+              action: call_method
+              find_by: "objectName"
+              find_value: "powAccountCombo"
+              method: "incrementCurrentIndex"
+            - name: "No cap"
+              action: click_object
+              find_by: "objectName"
+              find_value: "powNoCapSwitch"
+            - name: "Add"
+              action: click_object
+              find_by: "objectName"
+              find_value: "powAddTargetButton"
+            - *pause-short
+            - *one-target
+            - *advance
+            - *running
+      - title: "On disk: that one target, uncapped"
+        run: |
+          set -eu; D=$(sh /tmp/bcui-scenarios/datadir.sh r2c); [ -n "$D" ]
+          test "$(grep -c '^    - public_key:' "$D/user_config.yaml")" -eq 1
+          grep -Fqx '      threshold: 18446744073709551615' "$D/user_config.yaml"
+          echo "row 2c on disk: the chosen target"
+        expect_contains: ["row 2c on disk: the chosen target"]
+
+  # ── Row 3 ──────────────────────────────────────────────────────────────────
+  - title: "Row 3: no config → Advanced → Use an existing file"
+    step: true
+    text: |
+      Setup's second route points the app at a file and starts the node on
+      it. The outcome is that file's row; here it is a valid 0.4.0 config, so
+      the node runs, and the next launch restores the same file.
+    steps:
+      - title: "A valid config, not yet chosen"
+        run: "sh /tmp/bcui-scenarios/mk.sh r3 valid nosettings"
+      - title: "First launch: pick the file, start"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r3/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *advanced
+            - *pause-short
+            - name: "Use an existing config"
+              action: click_object
+              find_by: "objectName"
+              find_value: "setupExistingCard"
+            - *pause-short
+            - name: "Point at the file"
+              action: set_text
+              find_by: "objectName"
+              find_value: "setupUserConfigField"
+              value: "/tmp/bcui-scenarios/r3/node/user_config.yaml"
+            - name: "The button starts the node"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "onboardingAdvanceButton"
+              property: "text"
+              value: "Start node"
+            - *advance
+            - *running
+      - title: "On disk: the choice is saved"
+        run: |
+          set -eu
+          grep -Fqx 'userConfigPath=/tmp/bcui-scenarios/r3/node/user_config.yaml' /tmp/bcui-scenarios/r3/user/BlockchainUI/settings.ini
+          echo "row 3 on disk: ok"
+        expect_contains: ["row 3 on disk: ok"]
+      - title: "Second launch: same file"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r3/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *on-dashboard
+            - name: "Settings shows the same file"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "settingsUserConfigField"
+              property: "text"
+              value: "/tmp/bcui-scenarios/r3/node/user_config.yaml"
+
+  # ── Row 4 ──────────────────────────────────────────────────────────────────
+  - title: "Row 4: valid 0.4.0 config → Start"
+    step: true
+    steps:
+      - title: "A valid config, already chosen"
+        run: "sh /tmp/bcui-scenarios/mk.sh r4 valid"
+      - title: "First launch: Start"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r4/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *on-dashboard
+            - *start
+            - *running
+            - &no-dialog
+              name: "No refusal"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "configUpgradeDialog"
+              property: "visible"
+              value: false
+      - title: "Second launch: the same"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r4/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *on-dashboard
+            - *start
+            - *running
+            - *no-dialog
+
+  # ── Row 5 ──────────────────────────────────────────────────────────────────
+  - title: "Row 5: valid config → Settings → Start a new node"
+    step: true
+    text: |
+      The new node goes in `node-2/` inside the current node's folder. It
+      starts at the Network step, with Exit; its Fund step offers the node's
+      default target, as in row 2. The next launch is on `node-2`.
+    steps:
+      - title: "A valid config, already chosen"
+        run: "sh /tmp/bcui-scenarios/mk.sh r5 valid"
+      - title: "First launch: a new node, through to Start"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r5/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - &settings-tab
+              name: "Settings"
+              action: click_object
+              find_by: "objectName"
+              find_value: "tabSettings"
+            - &start-new-node
+              name: "Start a new node"
+              action: click_object
+              find_by: "objectName"
+              find_value: "startNewNodeButton"
+            - *pause-step
+            - &exit-offered
+              name: "Exit is offered"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "onboardingExitButton"
+              property: "visible"
+              value: true
+            - *will-generate
+            - *test-net-peer
+            - *advance
+            - name: "The app switches to node-2, inside the current node's folder"
+              action: wait_for
+              texts: ["/tmp/bcui-scenarios/r5/node/node-2/user_config.yaml"]
+              timeout: 30000
+            - *pause-step
+            - *on-keys
+            - *ack-keys
+            - *advance
+            - *pause-step
+            - *on-fund
+            - *auto-claim-on
+            - *default-target
+            - *one-target
+            - *advance
+            - *running
+      - title: "On disk: node-2 with its own keystore, paying its own PoWClaim; the app saved it"
+        run: |
+          set -eu; N=/tmp/bcui-scenarios/r5/node
+          test -f "$N/node-2/user_config.yaml"; test -f "$N/node-2/keystore.yaml"
+          K=$(sed -n '/^public_keys:/,/^secret_keys:/s/^  PoWClaim: //p' "$N/node-2/keystore.yaml"); [ -n "$K" ]
+          grep -Fqx "    - public_key: $K" "$N/node-2/user_config.yaml"
+          grep -Fqx '      threshold: 2000000000' "$N/node-2/user_config.yaml"
+          if cmp -s "$N/keystore.yaml" "$N/node-2/keystore.yaml"; then echo "same keystore"; exit 1; fi
+          grep -Fqx "userConfigPath=$N/node-2/user_config.yaml" /tmp/bcui-scenarios/r5/user/BlockchainUI/settings.ini
+          echo "row 5 on disk: ok"
+        expect_contains: ["row 5 on disk: ok"]
+      - title: "Second launch: on node-2"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r5/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *on-dashboard
+            - name: "Settings shows node-2"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "settingsUserConfigField"
+              property: "text"
+              value: "/tmp/bcui-scenarios/r5/node/node-2/user_config.yaml"
+
+  # ── Row 5b ─────────────────────────────────────────────────────────────────
+  - title: "Row 5b: a second new node in the same session"
+    step: true
+    text: |
+      Each run of the wizard starts the Fund step from the defaults again:
+      auto-claim switched off, No cap or a typed threshold for one new node
+      do not carry over to the next. Nor does "I saved my keys": the second
+      node's keys are new, and nobody has saved them yet.
+    steps:
+      - title: "A valid config, already chosen"
+        run: "sh /tmp/bcui-scenarios/mk.sh r5b valid"
+      - title: "A new node with auto-claim off, then another"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r5b/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *settings-tab
+            - *start-new-node
+            - *pause-step
+            - *test-net-peer
+            - *advance
+            - name: "node-2"
+              action: wait_for
+              texts: ["/tmp/bcui-scenarios/r5b/node/node-2/user_config.yaml"]
+              timeout: 30000
+            - *pause-step
+            - *on-keys
+            - *ack-keys
+            - *advance
+            - *pause-step
+            - *on-fund
+            - *auto-claim-on
+            - name: "Type a threshold in the add row"
+              action: set_text
+              find_by: "objectName"
+              find_value: "powThresholdField"
+              value: "123"
+            - name: "Turn No cap on in the add row"
+              action: click_object
+              find_by: "objectName"
+              find_value: "powNoCapSwitch"
+            - name: "Switch auto-claim off for node-2"
+              action: click_object
+              find_by: "objectName"
+              find_value: "onboardingAutoClaimSwitch"
+            - *advance
+            - *running
+            - name: "Stop"
+              action: click_object
+              find_by: "objectName"
+              find_value: "nodeRunButton"
+            - &stopped
+              name: "The node stops"
+              action: wait_for
+              texts: ["Start Node"]
+              timeout: 60000
+            - *settings-tab
+            - *start-new-node
+            - *pause-step
+            - *test-net-peer
+            - *advance
+            - name: "node-3"
+              action: wait_for
+              texts: ["/tmp/bcui-scenarios/r5b/node/node-3/user_config.yaml"]
+              timeout: 30000
+            - *pause-step
+            - *on-keys
+            - name: "\"I saved my keys\" starts unticked for node-3's new keys"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "keysAcknowledgeCheckbox"
+              property: "checked"
+              value: false
+            - *ack-keys
+            - *advance
+            - *pause-step
+            - *on-fund
+            - name: "No cap is off again"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "powNoCapSwitch"
+              property: "checked"
+              value: false
+            - name: "The threshold is back to its default"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "powThresholdField"
+              property: "text"
+              value: "0.1"
+            - name: "Auto-claim is on again for node-3"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "onboardingAutoClaimSwitch"
+              property: "checked"
+              value: true
+            - *default-target
+            - *one-target
+      - title: "On disk: node-2 kept its choice"
+        run: |
+          set -eu
+          grep -Fqx '    targets: []' /tmp/bcui-scenarios/r5b/node/node-2/user_config.yaml
+          echo "row 5b on disk: node-2 off"
+        expect_contains: ["row 5b on disk: node-2 off"]
+
+  # ── Row 6 ──────────────────────────────────────────────────────────────────
+  - title: "Row 6: the database folder Settings offers to reset"
+    step: true
+    text: |
+      Settings' Reset the database says to stop the node, delete the folder
+      shown, and start again. It looked for `db` or `state/db`, so it never
+      found a 0.4.0 node's database (`db-v2`) and said there was none yet. It
+      now finds the `db*` folder written to last, in both layouts: inside
+      `state/` (the node's defaults) and beside it (an absolute storage path,
+      which the nodes the app creates have). It also refreshes when the node
+      starts or stops, since the database appears on the first run, and shows
+      the database, not the node's folder, after a relaunch.
+    steps:
+      - title: "A valid config, already chosen"
+        run: "sh /tmp/bcui-scenarios/mk.sh r6 valid"
+      - title: "Run the node once: the database is inside state/"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r6/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *start
+            - *running
+            - name: "(the node writes its database)"
+              action: sleep
+              ms: 5000
+            - name: "Stop"
+              action: click_object
+              find_by: "objectName"
+              find_value: "nodeRunButton"
+            - *stopped
+            - name: "Settings shows the node's database"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "settingsDatabasePath"
+              property: "value"
+              value: "/tmp/bcui-scenarios/r6/node/state/db-v2"
+      - title: "Beside state/, with an older database left inside it"
+        run: |
+          set -eu; N=/tmp/bcui-scenarios/r6/node
+          rm -rf "$N/state/db-v2"; mkdir -p "$N/state/db"; : > "$N/state/db/CURRENT"
+          sleep 1; mkdir -p "$N/db-v2"; : > "$N/db-v2/CURRENT"
+          echo "laid out"
+      - title: "Settings shows the one written last, beside state/"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r6/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *pause-short
+            - name: "The database written last, beside state/"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "settingsDatabasePath"
+              property: "value"
+              value: "/tmp/bcui-scenarios/r6/node/db-v2"
+
+  - title: "A damaged database: reset it from the Node page"
+    step: true
+    text: |
+      When the node's database is damaged, the start fails before the node
+      logs anything, and the app showed RocksDB's own words ("Could not
+      initialize Overwatch: Corruption: CURRENT file does not end with
+      newline"). The app's crash and database messages also said "Reset
+      chain state", which nothing in the app did. Now the Node page names
+      the database and offers Reset and restart, as Settings → Reset the
+      database does; both open the same confirmation. It asks first, then
+      stops the node, deletes the database folder it named and starts the
+      node again. The
+      keystore and the config stay as they are. This node has no peers and
+      its database folder holds a file RocksDB can't read.
+    steps:
+      - title: "An isolated node whose database is damaged"
+        run: |
+          set -eu; sh /tmp/bcui-scenarios/mk.sh corrupt corrupt-db
+          cd /tmp/bcui-scenarios/corrupt/node && sha256sum user_config.yaml keystore.yaml > ../kept.sha256
+      - title: "Start; it fails; reset from the Node page"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/corrupt/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *start
+            - name: "The database is named, and where to reset it"
+              action: wait_for
+              texts: ["Chain database corrupted. To recover, use Settings → Reset the database."]
+              timeout: 60000
+            - *pause-short
+            - name: "The Node page offers the reset"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "dashboardResetDatabaseButton"
+              property: "visible"
+              value: true
+            - *settings-tab
+            - *pause-short
+            - name: "Settings names the damaged folder"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "settingsDatabasePath"
+              property: "value"
+              value: "/tmp/bcui-scenarios/corrupt/node/state/db-v2"
+            - name: "Reset and restart, in Settings"
+              action: click_object
+              find_by: "objectName"
+              find_value: "resetDatabaseButton"
+            - *pause-short
+            - &asks-first
+              name: "It asks first"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "resetDatabaseDialog"
+              property: "opened"
+              value: true
+            - &names-folder
+              name: "naming the damaged folder"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "resetDatabaseDialog"
+              property: "path"
+              value: "/tmp/bcui-scenarios/corrupt/node/state/db-v2"
+            - name: "Cancel"
+              action: click_object
+              find_by: "objectName"
+              find_value: "resetDatabaseCancel"
+            - *pause-short
+            - name: "Nothing happened"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "resetDatabaseDialog"
+              property: "opened"
+              value: false
+            - name: "Node"
+              action: click_object
+              find_by: "objectName"
+              find_value: "tabNode"
+            - *pause-short
+            - name: "Reset and restart, on the Node page"
+              action: click_object
+              find_by: "objectName"
+              find_value: "dashboardResetDatabaseButton"
+            - *pause-short
+            - *asks-first
+            - *names-folder
+            - name: "without leaving the Node page"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "tabNode"
+              property: "checked"
+              value: true
+            - name: "Delete and restart"
+              action: click_object
+              find_by: "objectName"
+              find_value: "resetDatabaseConfirm"
+            - name: "(the node stops, the folder goes, the node starts and goes online)"
+              action: sleep
+              ms: 30000
+            - name: "The node is online"
+              action: expect_property
+              find_by: "chainOnline"
+              find_value: "true"
+              property: "chainOnline"
+              value: true
+            - name: "nothing went wrong"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "resetDatabaseError"
+              property: "text"
+              value: ""
+            - name: "and the database is no longer called damaged"
+              action: expect_property
+              find_by: "nodeModuleReachable"
+              find_value: "true"
+              property: "databaseDamaged"
+              value: false
+      - title: "On disk: a new database; keystore and config as they were"
+        run: |
+          set -eu; cd /tmp/bcui-scenarios/corrupt/node
+          sha256sum -c ../kept.sha256
+          test -s state/db-v2/CURRENT
+          [ "$(cat state/db-v2/CURRENT)" != "not a manifest name" ]
+          echo "reset on disk: ok"
+        expect_contains: ["reset on disk: ok"]
+
+  - title: "Settings offers only the node's own database"
+    step: true
+    text: |
+      Settings looks for the database beside the config, then one folder up,
+      among folders named db or db-vN, and Reset and restart deletes the one
+      it shows. A name is not enough: a config kept in a folder named db was
+      offered as its own database before the node's first run, keystore and
+      all, and so was any folder named db one level up. Now a folder counts
+      only if RocksDB's own files are in it and it doesn't hold the config.
+    steps:
+      - title: "The isolated node's files in a folder named db"
+        run: |
+          set -eu; sh /tmp/bcui-scenarios/mk.sh dbfolder isolated
+          S=/tmp/bcui-scenarios/dbfolder; mv "$S/node" "$S/db"
+          sed -i.orig "s#$S/node#$S/db#g" "$S/db/user_config.yaml" "$S/user/BlockchainUI/settings.ini"
+          rm "$S/db/user_config.yaml.orig" "$S/user/BlockchainUI/settings.ini.orig"
+      - &no-database-offered
+        title: "Settings shows no database to reset"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/dbfolder/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *settings-tab
+            - *pause-short
+            - name: "No database is named"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "settingsDatabasePath"
+              property: "value"
+              value: ""
+            - name: "and there is nothing to reset"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "resetDatabaseButton"
+              property: "visible"
+              value: false
+      - title: "The node's files back in their own folder, with someone else's db folder beside it"
+        run: |
+          set -eu; S=/tmp/bcui-scenarios/dbfolder
+          mv "$S/db" "$S/node"
+          sed -i.orig "s#$S/db#$S/node#g" "$S/node/user_config.yaml" "$S/user/BlockchainUI/settings.ini"
+          rm "$S/node/user_config.yaml.orig" "$S/user/BlockchainUI/settings.ini.orig"
+          mkdir -p "$S/db"; echo "not the node's" > "$S/db/notes.txt"
+      - *no-database-offered
+
+  # ── Row 7 ──────────────────────────────────────────────────────────────────
+  - title: "Row 7: a config the node can upgrade → Start"
+    step: true
+    text: |
+      The node upgrades a config only when its migration changes something.
+      None of blockchain-ui's own releases wrote such a config: 0.3.5's runs
+      unchanged (row 9g) and 0.3.2's is refused (row 9, real config). So this
+      one is synthetic, in the shape the node's own 0.3.2 release wrote: no
+      `version`, a duration as bare seconds. Start upgrades it in place, keeps
+      the original as `.0.3.2.bak`, and runs; the next start has nothing left
+      to upgrade.
+    steps:
+      - title: "A 0.3.2-shaped config, chosen"
+        run: "sh /tmp/bcui-scenarios/mk.sh r7 v032-shape"
+      - title: "Start"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r7/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *start
+            - *running
+            - *no-dialog
+      - title: "On disk: upgraded, original kept"
+        run: |
+          set -eu; B=/tmp/bcui-scenarios; N=$B/r7/node
+          head -1 "$N/user_config.yaml" | grep -Fqx 'version: 0.4.0'
+          grep -Fqx '    timeout: 10s' "$N/user_config.yaml"
+          grep -Fqx '    timeout: 10' "$N/user_config.yaml.0.3.2.bak"
+          grep -q 'Upgraded the 0.3.2 config' $B/r7/user/logs/basecamp_*.log
+          cksum < "$N/user_config.yaml" > $B/r7/config.after-first
+          echo "row 7 on disk: upgraded"
+        expect_contains: ["row 7 on disk: upgraded"]
+      - title: "Second launch: Start again"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r7/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *start
+            - *running
+            - *no-dialog
+      - title: "On disk: nothing more to upgrade"
+        run: |
+          set -eu; B=/tmp/bcui-scenarios; N=$B/r7/node
+          cksum < "$N/user_config.yaml" | cmp -s - $B/r7/config.after-first
+          test "$(ls "$N" | grep -c '\.bak$')" -eq 1
+          echo "row 7 second run: unchanged"
+        expect_contains: ["row 7 second run: unchanged"]
+
+  # ── Row 9 ──────────────────────────────────────────────────────────────────
+  - title: "Row 9: a config this release refuses → Start"
+    step: true
+    text: |
+      A setting this release no longer has, beside a good keystore. Nothing
+      judges a config before Start; Start gets "This config can't be updated",
+      with Start fresh.
+    steps:
+      - title: "A config with a removed setting, already chosen"
+        run: "sh /tmp/bcui-scenarios/mk.sh r9 removed-setting"
+      - title: "Start"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r9/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *no-dialog
+            - *start
+            - &refused-stale
+              name: "Refused as an old config"
+              action: wait_for
+              texts: ["This config is from an older release, so the node can't start with it."]
+              timeout: 30000
+            - &dialog-up
+              name: "The dialog is up"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "configUpgradeDialog"
+              property: "visible"
+              value: true
+            - name: "Its reason"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "configUpgradeDialog"
+              property: "refusalReason"
+              value: "This config was written for an older version. These settings no longer exist: legacy_setting"
+            - &start-fresh-offered
+              name: "Start fresh is offered"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "configStartFreshButton"
+              property: "visible"
+              value: true
+
+  - title: "Row 9, real config: a 0.3.1/0.3.2 setup → Start"
+    step: true
+    text: |
+      What blockchain-ui 0.3.1/0.3.2 wrote (node 0.3.0's `init-config`): a
+      full config with the keys inline. 0.4.0 refuses it for a setting it no
+      longer has. Node 0.3.4 — what 0.3.4/0.3.5 ran — refused it too (checked
+      with its `--check-config`: `tracing: None` is no longer a valid
+      `Layer`), so nobody went from 0.3.5 to 0.4.0 with one of these.
+    steps:
+      - title: "The 0.3.2 config, chosen"
+        run: "sh /tmp/bcui-scenarios/mk.sh r9real node-0.3.0"
+      - title: "Start"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r9real/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *start
+            - *refused-stale
+            - *dialog-up
+            - name: "Its reason"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "configUpgradeDialog"
+              property: "refusalReason"
+              value: "This config was written for an older version. These settings no longer exist: sdp.declaration_id"
+            - *start-fresh-offered
+
+  # ── Row 9b ─────────────────────────────────────────────────────────────────
+  - title: "Row 9b: refused config in the data folder → Start fresh"
+    step: true
+    text: |
+      Start fresh opens the new-node setup, as Settings' Start a new node
+      does: it has Exit, and generates into `node-2/` beside the refused
+      config rather than onto its path. It used to open first-run setup,
+      whose Quick start then failed with "User configuration file exists"
+      (#111). The refused config and its keystore are left as they are.
+    steps:
+      - title: "Clean slate"
+        run: "rm -rf /tmp/bcui-scenarios/r9b"
+      - title: "Launch once, so the module makes its data folder"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r9b/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+      - title: "A refused config at the data folder's path, chosen"
+        run: |
+          set -eu; B=/tmp/bcui-scenarios; D=$(sh $B/datadir.sh r9b); [ -n "$D" ]
+          sed "s#@DIR@#$D#g" $B/fixtures/node-0.4.0/user_config.yaml.in > "$D/user_config.yaml"
+          printf 'legacy_setting: true\n' >> "$D/user_config.yaml"
+          cp $B/fixtures/node-0.4.0/keystore.yaml "$D/"
+          printf '[General]\nuserConfigPath=%s\n' "$D/user_config.yaml" > $B/r9b/user/BlockchainUI/settings.ini
+          echo "placed at $D"
+      - title: "Start, Start fresh, a new node through to Start"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r9b/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *start
+            - *refused-stale
+            - name: "The dialog is up"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "configUpgradeDialog"
+              property: "visible"
+              value: true
+            - &start-fresh
+              name: "Start fresh"
+              action: click_object
+              find_by: "objectName"
+              find_value: "configStartFreshButton"
+            - *pause-step
+            - name: "The dialog steps aside"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "configUpgradeDialog"
+              property: "visible"
+              value: false
+            - &not-first-run
+              name: "Not first-run setup"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "onboardingWelcome"
+              property: "visible"
+              value: false
+            - *exit-offered
+            - *will-generate
+            - *test-net-peer
+            - *advance
+            - *pause-generate
+            - *on-keys
+            - *ack-keys
+            - *advance
+            - *pause-step
+            - *on-fund
+            - *auto-claim-on
+            - *advance
+            - *running
+      - title: "On disk: node-2 beside the untouched refused config; the app saved it"
+        run: |
+          set -eu; D=$(sh /tmp/bcui-scenarios/datadir.sh r9b); [ -n "$D" ]
+          grep -q '^legacy_setting: true' "$D/user_config.yaml"
+          test -f "$D/node-2/user_config.yaml"; test -f "$D/node-2/keystore.yaml"
+          if cmp -s "$D/keystore.yaml" "$D/node-2/keystore.yaml"; then echo "same keystore"; exit 1; fi
+          grep -Fqx "userConfigPath=$D/node-2/user_config.yaml" /tmp/bcui-scenarios/r9b/user/BlockchainUI/settings.ini
+          echo "row 9b on disk: ok"
+        expect_contains: ["row 9b on disk: ok"]
+      - title: "Second launch: on node-2, which runs"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r9b/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *on-dashboard
+            - *start
+            - *running
+
+  # ── Row 9c ─────────────────────────────────────────────────────────────────
+  - title: "Row 9c: refused config → Not now"
+    step: true
+    steps:
+      - title: "A refused config, chosen"
+        run: "sh /tmp/bcui-scenarios/mk.sh r9c removed-setting"
+      - title: "Dismiss it, Start again"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r9c/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *start
+            - *refused-stale
+            - *dialog-up
+            - name: "Not now"
+              action: click_object
+              find_by: "objectName"
+              find_value: "configUpgradeDismissButton"
+            - *pause-short
+            - &dialog-gone
+              name: "The dialog steps aside"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "configUpgradeDialog"
+              property: "visible"
+              value: false
+            - name: "The banner still says why"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "nodeOffNotice"
+              property: "message"
+              value: "This config is from an older release, so the node can't start with it."
+            - *start
+            - name: "(the start is tried again, and refused)"
+              action: sleep
+              ms: 3000
+            - *dialog-up
+      - title: "Second launch: no verdict until Start, then the same dialog"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r9c/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *on-dashboard
+            - *no-dialog
+            - *start
+            - *refused-stale
+            - *dialog-up
+
+  # ── Row 9d ─────────────────────────────────────────────────────────────────
+  - title: "Row 9d: Start fresh → leave before generating"
+    step: true
+    text: |
+      The new-node setup Start fresh opens has Exit, which goes back to the
+      node view on the refused config with nothing written. First-run setup,
+      which it used to open, had no way out but quitting the app.
+    steps:
+      - title: "A refused config, chosen"
+        run: "sh /tmp/bcui-scenarios/mk.sh r9d removed-setting"
+      - title: "Start fresh, then Exit"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r9d/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *start
+            - *refused-stale
+            - *start-fresh
+            - *pause-step
+            - *not-first-run
+            - *exit-offered
+            - name: "Exit"
+              action: click_object
+              find_by: "objectName"
+              find_value: "onboardingExitButton"
+            - *pause-step
+            - *on-dashboard
+            - &same-refused-file
+              name: "Still on the refused config"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "settingsUserConfigField"
+              property: "text"
+              value: "/tmp/bcui-scenarios/r9d/node/user_config.yaml"
+      - title: "On disk: nothing generated"
+        run: |
+          set -eu; N=/tmp/bcui-scenarios/r9d/node
+          test ! -e "$N/node-2"
+          grep -q '^legacy_setting: true' "$N/user_config.yaml"
+          grep -Fqx "userConfigPath=$N/user_config.yaml" /tmp/bcui-scenarios/r9d/user/BlockchainUI/settings.ini
+          echo "row 9d on disk: nothing written"
+        expect_contains: ["row 9d on disk: nothing written"]
+      - title: "Second launch: the refused config again"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r9d/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *on-dashboard
+            - *same-refused-file
+            - *start
+            - *refused-stale
+
+  # ── Row 9g ─────────────────────────────────────────────────────────────────
+  - title: "Row 9g: a config from a 0.3.5 Quick start → Start"
+    step: true
+    text: |
+      The #111 tester came from 0.3.5, so the table guessed 0.4.0 refuses what
+      0.3.5 wrote (issue H). A real one — node 0.3.4's `init-config` with the
+      module's arguments, plus the mining block 0.3.5's Quick start merges in —
+      runs as it is: it has no `version`, so 0.4.0 reads it as 0.3.2, and the
+      upgrade changes nothing in it, so the file is not even rewritten. The
+      refused config must have come from somewhere else.
+    steps:
+      - title: "The 0.3.5 config, chosen"
+        run: |
+          set -eu
+          sh /tmp/bcui-scenarios/mk.sh r9g node-0.3.4
+          cksum < /tmp/bcui-scenarios/r9g/node/user_config.yaml > /tmp/bcui-scenarios/r9g/config.before
+      - title: "Start"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r9g/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *start
+            - *running
+            - *no-dialog
+      - title: "On disk: the config is as it was, no backup"
+        run: |
+          set -eu; N=/tmp/bcui-scenarios/r9g/node
+          cksum < "$N/user_config.yaml" | cmp -s - /tmp/bcui-scenarios/r9g/config.before
+          for f in "$N"/user_config.yaml.*.bak; do if [ -e "$f" ]; then echo "backup: $f"; exit 1; fi; done
+          echo "row 9g on disk: unchanged"
+        expect_contains: ["row 9g on disk: unchanged"]
+      - title: "Second launch: runs again"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r9g/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *start
+            - *running
+            - *no-dialog
+
+  # ── Row 10 ─────────────────────────────────────────────────────────────────
+  - title: "Row 10: a config whose keystore is missing → Start"
+    step: true
+    text: |
+      The node finds the config sound but not its keys. The dialog says the
+      keystore is missing, shows where the node looks for it, and says what
+      to do: copy a backed-up keystore there and Start again; Start fresh, a
+      new wallet, is the other way out. It used to call this config "written
+      for an older release". Here the keystore is put back while the dialog
+      is dismissed, and the next Start runs the node.
+    steps:
+      - title: "A good config, no keystore beside it"
+        run: "sh /tmp/bcui-scenarios/mk.sh r10 no-keystore"
+      - title: "Put the keystore back 40 s after the app has started"
+        run: |
+          S=/tmp/bcui-scenarios/r10
+          (until [ -d "$S/user/module_data/blockchain_module" ]; do sleep 1; done
+           sleep 40; cp /tmp/bcui-scenarios/fixtures/node-0.4.0/keystore.yaml "$S/node/") \
+            >/dev/null 2>&1 &
+          echo "scheduled"
+      - title: "Start; the dialog; the keystore comes back; Start again"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r10/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *start
+            - name: "Refused: the keystore is missing"
+              action: wait_for
+              texts: ["This config's keystore is missing, so the node can't start."]
+              timeout: 30000
+            - *dialog-up
+            - name: "It says the keystore is missing"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "configUpgradeDialog"
+              property: "title"
+              value: "This config's keystore is missing"
+            - name: "and where the node looks for it"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "configKeystorePath"
+              property: "value"
+              value: "/tmp/bcui-scenarios/r10/node/keystore.yaml"
+            - &start-fresh-offered-2
+              name: "Start fresh is the other way out"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "configStartFreshButton"
+              property: "visible"
+              value: true
+            - &not-now
+              name: "Not now"
+              action: click_object
+              find_by: "objectName"
+              find_value: "configUpgradeDismissButton"
+            - name: "(the keystore is put back meanwhile)"
+              action: sleep
+              ms: 50000
+            - *start
+            - *running
+            - name: "(Stop Node shows while starting too: wait for a refusal)"
+              action: sleep
+              ms: 5000
+            - name: "No refusal: the node runs"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "configUpgradeDialog"
+              property: "visible"
+              value: false
+
+  # ── Row 11 ─────────────────────────────────────────────────────────────────
+  - title: "Row 11: an unreadable config → Start"
+    step: true
+    text: |
+      "This config can't be read" with the parser's words, as before, and
+      now where the file is and what to do: fix it in a text editor and Start
+      again, or Start fresh. Here the file is fixed while the dialog is
+      dismissed, and the next Start runs the node.
+    steps:
+      - title: "Broken YAML, chosen"
+        run: "sh /tmp/bcui-scenarios/mk.sh r11 garbage"
+      - title: "Fix the file 40 s after the app has started"
+        run: |
+          S=/tmp/bcui-scenarios/r11
+          (until [ -d "$S/user/module_data/blockchain_module" ]; do sleep 1; done
+           sleep 40
+           sed "s#@DIR@#$S/node#g" /tmp/bcui-scenarios/fixtures/node-0.4.0/user_config.yaml.in \
+             > "$S/node/user_config.yaml") >/dev/null 2>&1 &
+          echo "scheduled"
+      - title: "Start; the dialog; the file is fixed; Start again"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r11/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *start
+            - name: "Refused as unreadable"
+              action: wait_for
+              texts: ["This config can't be read, so the node can't start."]
+              timeout: 30000
+            - *dialog-up
+            - name: "Its reason, the parser's words"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "configUpgradeDialog"
+              property: "refusalReason"
+              value: "This config file could not be read: did not find expected ',' or ']' at line 3 column 1, while parsing a flow sequence at line 1 column 10"
+            - name: "and where the file is"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "configFilePath"
+              property: "value"
+              value: "/tmp/bcui-scenarios/r11/node/user_config.yaml"
+            - *start-fresh-offered-2
+            - *not-now
+            - name: "(the file is fixed meanwhile)"
+              action: sleep
+              ms: 50000
+            - *start
+            - *running
+            - name: "(Stop Node shows while starting too: wait for a refusal)"
+              action: sleep
+              ms: 5000
+            - name: "No refusal: the node runs"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "configUpgradeDialog"
+              property: "visible"
+              value: false
+
+  # ── Row 12 ─────────────────────────────────────────────────────────────────
+  - title: "Row 12: a config written by a newer node → Start"
+    step: true
+    text: |
+      The dialog says the config is from a newer version and to update the
+      app; Start fresh is the other way out. When the newer node's copy from
+      before its upgrade (`user_config.yaml.0.4.0.bak`) is beside the file,
+      the dialog names it too.
+    steps:
+      - title: "version: 9.9.9, chosen"
+        run: "sh /tmp/bcui-scenarios/mk.sh r12 newer"
+      - title: "Start"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r12/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *start
+            - &refused-newer
+              name: "Refused: from a newer version"
+              action: wait_for
+              texts: ["This config is from a newer version, so the node can't start."]
+              timeout: 30000
+            - *dialog-up
+            - name: "It says so"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "configUpgradeDialog"
+              property: "title"
+              value: "This config is from a newer version"
+            - name: "with the versions"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "configUpgradeDialog"
+              property: "refusalReason"
+              value: "This config was written by node 9.9.9; this app runs node 0.4.0."
+            - name: "No backup to offer"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "configBackupPath"
+              property: "visible"
+              value: false
+            - *start-fresh-offered-2
+      - title: "The newer node's pre-upgrade copy, beside it"
+        run: |
+          set -eu; S=/tmp/bcui-scenarios/r12
+          sed "s#@DIR@#$S/node#g" /tmp/bcui-scenarios/fixtures/node-0.4.0/user_config.yaml.in \
+            > "$S/node/user_config.yaml.0.4.0.bak"
+          echo "placed"
+      - title: "Start again: the dialog names it"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r12/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *start
+            - *refused-newer
+            - *dialog-up
+            - name: "The backup is named"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "configBackupPath"
+              property: "value"
+              value: "/tmp/bcui-scenarios/r12/node/user_config.yaml.0.4.0.bak"
+
+  # ── Row 16 ─────────────────────────────────────────────────────────────────
+  - title: "Row 16: LB_CONFIG_PATH set"
+    step: true
+    text: |
+      The environment wins over the saved path, every launch, so a switch made
+      in the app (here: a new node) is gone on the next launch.
+    steps:
+      - title: "A config for the environment; the saved path points elsewhere"
+        run: |
+          set -eu; B=/tmp/bcui-scenarios
+          sh $B/mk.sh r16 valid
+          mkdir -p $B/r16/other && cp $B/r16/node/user_config.yaml $B/r16/node/keystore.yaml $B/r16/other/
+          printf '[General]\nuserConfigPath=%s\n' "$B/r16/other/user_config.yaml" > $B/r16/user/BlockchainUI/settings.ini
+      - title: "First launch: the environment's file; make a new node"
+        ui_test:
+          launch: "LB_CONFIG_PATH=/tmp/bcui-scenarios/r16/node/user_config.yaml nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r16/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - &env-file
+              name: "The environment's file, not the saved one"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "settingsUserConfigField"
+              property: "text"
+              value: "/tmp/bcui-scenarios/r16/node/user_config.yaml"
+            - *settings-tab
+            - *start-new-node
+            - *pause-step
+            - *test-net-peer
+            - *advance
+            - name: "The app switches to node-2"
+              action: wait_for
+              texts: ["/tmp/bcui-scenarios/r16/node/node-2/user_config.yaml"]
+              timeout: 30000
+      - title: "On disk: node-2 was saved"
+        run: |
+          set -eu
+          grep -Fqx 'userConfigPath=/tmp/bcui-scenarios/r16/node/node-2/user_config.yaml' /tmp/bcui-scenarios/r16/user/BlockchainUI/settings.ini
+          echo "row 16 on disk: node-2 saved"
+        expect_contains: ["row 16 on disk: node-2 saved"]
+      - title: "Second launch: the environment's file again"
+        ui_test:
+          launch: "LB_CONFIG_PATH=/tmp/bcui-scenarios/r16/node/user_config.yaml nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/r16/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *env-file
+
+  # ── Claim account ──────────────────────────────────────────────────────────
+  - title: "Claim account C1–C6: what the box shows, what Claim sends"
+    step: true
+    text: |
+      "What Claim sends" is the Mining view's `claimAddress`, which the Claim
+      button passes on and which is read from the box itself. The view is the
+      one object with a `chainOnline` (false while the node is offline);
+      `autoClaimSelfDisarmed` would also match the backend replica.
+
+      Until #602's fix the box jumped to the first account whenever the list
+      changed — and on 0.4.0 the node reports its accounts in a new order on
+      every start — while Claim kept sending what was picked before, or
+      nothing, which asked the node to choose. Now manual claim always names
+      the account: nothing is picked until the user picks, a pick stays on its
+      account until that account leaves the list, and there is no "let the
+      node choose".
+
+      The first part runs on real node starts, picking the fixture's PoWClaim
+      key, whose address is known. The second feeds the view fixed lists, the
+      way the backend does, to pin each case.
+    steps:
+      - title: "A valid config, already chosen"
+        run: "sh /tmp/bcui-scenarios/mk.sh claim valid"
+      - title: "Real starts, then fixed lists"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/claim/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - &mining-tab
+              name: "Mining"
+              action: click_object
+              find_by: "objectName"
+              find_value: "tabMining"
+            - *pause-short
+            - &box-unset
+              name: "Box: nothing picked"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "claimAccountCombo"
+              property: "currentIndex"
+              value: -1
+            - &sends-nothing
+              name: "Claim sends no account"
+              action: expect_property
+              find_by: "chainOnline"
+              find_value: "false"
+              property: "claimAddress"
+              value: ""
+            - *start
+            - *running
+            - &pause-node
+              name: "(the node settles)"
+              action: sleep
+              ms: 5000
+            - name: "C2: the accounts arrived, and still nothing is picked"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "claimAccountCombo"
+              property: "displayText"
+              value: "Pick the account to pay"
+            - *sends-nothing
+            - &pick-next
+              name: "Pick the next account, as arrow-down does"
+              action: call_method
+              find_by: "objectName"
+              find_value: "claimAccountCombo"
+              method: "incrementCurrentIndex"
+            - name: "C3: the pick shows"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "claimAccountCombo"
+              property: "currentIndex"
+              value: 0
+            - name: "Pick the PoWClaim account"
+              action: set_property
+              find_by: "chainOnline"
+              find_value: "false"
+              property: "claimAccount"
+              value: "694dd7952307bb92bad3e431f2cbe486851e5a04034dd0840fe9c1546d18d027"
+            - *pause-short
+            - &shows-powclaim
+              name: "The box shows PoWClaim"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "claimAccountCombo"
+              property: "displayText"
+              value: "PoWClaim · 694dd795…18d027"
+            - &sends-powclaim
+              name: "Claim sends PoWClaim"
+              action: expect_property
+              find_by: "chainOnline"
+              find_value: "false"
+              property: "claimAddress"
+              value: "694dd7952307bb92bad3e431f2cbe486851e5a04034dd0840fe9c1546d18d027"
+            - name: "Stop"
+              action: click_object
+              find_by: "objectName"
+              find_value: "nodeRunButton"
+            - *stopped
+            - *start
+            - *running
+            - *pause-node
+            - name: "C4: after the restart's new order, the box is still on PoWClaim"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "claimAccountCombo"
+              property: "displayText"
+              value: "PoWClaim · 694dd795…18d027"
+            - *sends-powclaim
+            - &clear
+              name: "Clear"
+              action: click_object
+              find_by: "objectName"
+              find_value: "clearClaimAccountButton"
+            - *pause-short
+            - *box-unset
+            - *sends-nothing
+            - &list-abc
+              name: "A fixed list arrives: Alpha, Beta, Gamma"
+              action: set_property
+              find_by: "chainOnline"
+              find_value: "false"
+              property: "accounts"
+              value: [{label: "Alpha", address: "aa01"}, {label: "Beta", address: "bb02"}, {label: "Gamma", address: "cc03"}]
+            - *pause-short
+            - &asks-for-account
+              name: "The box asks for an account"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "claimAccountCombo"
+              property: "displayText"
+              value: "Pick the account to pay"
+            - *sends-nothing
+            - *pick-next
+            - *pick-next
+            - &shows-beta
+              name: "C3: the box shows Beta"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "claimAccountCombo"
+              property: "displayText"
+              value: "Beta"
+            - &sends-beta
+              name: "Claim sends Beta"
+              action: expect_property
+              find_by: "chainOnline"
+              find_value: "false"
+              property: "claimAddress"
+              value: "bb02"
+            - name: "The same accounts in a new order, as after a node restart"
+              action: set_property
+              find_by: "chainOnline"
+              find_value: "false"
+              property: "accounts"
+              value: [{label: "Gamma", address: "cc03"}, {label: "Alpha", address: "aa01"}, {label: "Beta", address: "bb02"}]
+            - *pause-short
+            - *shows-beta
+            - *sends-beta
+            - name: "A list without Beta"
+              action: set_property
+              find_by: "chainOnline"
+              find_value: "false"
+              property: "accounts"
+              value: [{label: "Alpha", address: "aa01"}, {label: "Gamma", address: "cc03"}]
+            - *pause-short
+            - name: "C5: nothing picked again"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "claimAccountCombo"
+              property: "displayText"
+              value: "Pick the account to pay"
+            - *sends-nothing
+            - *pick-next
+            - name: "Alpha picked"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "claimAccountCombo"
+              property: "displayText"
+              value: "Alpha"
+            - *clear
+            - *pause-short
+            - name: "C6: cleared"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "claimAccountCombo"
+              property: "displayText"
+              value: "Pick the account to pay"
+            - *sends-nothing
+
+  - title: "Claim account C7, C8: Claim always names the account"
+    step: true
+    text: |
+      Manual claim used to offer "let the node choose", which asks the node to
+      pay the auto-claim target furthest below its threshold — and the node
+      refuses when there is none (C7: no targets; C8: every target at its
+      threshold). Manual claim no longer depends on auto-claim's targets: with
+      or without them, Claim waits until an account is picked. While auto-claim
+      is on, Manual claim is hidden: auto-claim takes every ready ticket on
+      each tick, so a manual claim would almost always find none left. Getting
+      a node online with tickets is out of reach here, so the view is handed
+      pow_status's answers directly.
+    steps:
+      - title: "A valid config, already chosen"
+        run: "sh /tmp/bcui-scenarios/mk.sh nochoice valid"
+      - title: "No targets, a target below its threshold, every target reached"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/nochoice/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *mining-tab
+            - *pause-short
+            - name: "As pow_status would have it: the node runs"
+              action: set_property
+              find_by: "chainOnline"
+              find_value: "false"
+              property: "nodeRunning"
+              value: true
+            - name: "with a ticket to claim"
+              action: set_property
+              find_by: "chainOnline"
+              find_value: "false"
+              property: "claimableTickets"
+              value: 1
+            - name: "and pow_status has answered"
+              action: set_property
+              find_by: "chainOnline"
+              find_value: "false"
+              property: "powStatusKnown"
+              value: true
+            - name: "Two accounts"
+              action: set_property
+              find_by: "chainOnline"
+              find_value: "false"
+              property: "accounts"
+              value: [{label: "Alpha", address: "aa01"}, {label: "Beta", address: "bb02"}]
+            - name: "C7: no auto-claim targets"
+              action: set_property
+              find_by: "chainOnline"
+              find_value: "false"
+              property: "claimTargets"
+              value: []
+            - *pause-short
+            - *asks-for-account
+            - &claim-blocked
+              name: "Claim waits for an account"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "claimNowButton"
+              property: "enabled"
+              value: false
+            - name: "A target below its threshold"
+              action: set_property
+              find_by: "chainOnline"
+              find_value: "false"
+              property: "claimTargets"
+              value: [{address: "aa01", thresholdLepta: "2000000000", balanceLepta: "0", balanceKnown: true, reached: false, noCap: false}]
+            - *pause-short
+            - *asks-for-account
+            - *claim-blocked
+            - name: "C8: every target at its threshold"
+              action: set_property
+              find_by: "chainOnline"
+              find_value: "false"
+              property: "claimTargets"
+              value: [{address: "aa01", thresholdLepta: "2000000000", balanceLepta: "2000000000", balanceKnown: true, reached: true, noCap: false}]
+            - *pause-short
+            - *asks-for-account
+            - *claim-blocked
+            - *pick-next
+            - name: "Alpha picked"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "claimAccountCombo"
+              property: "displayText"
+              value: "Alpha"
+            - &claim-open
+              name: "With an account, Claim is open"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "claimNowButton"
+              property: "enabled"
+              value: true
+            - name: "Auto-claim is on"
+              action: set_property
+              find_by: "chainOnline"
+              find_value: "false"
+              property: "autoClaimArmed"
+              value: true
+            - *pause-short
+            - name: "Manual claim is hidden while auto-claim is on"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "manualClaimSection"
+              property: "visible"
+              value: false
+            - name: "Auto-claim off"
+              action: set_property
+              find_by: "chainOnline"
+              find_value: "false"
+              property: "autoClaimArmed"
+              value: false
+            - *pause-short
+            - name: "Manual claim is back"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "manualClaimSection"
+              property: "visible"
+              value: true
+            - *claim-open
+            - *clear
+            - *pause-short
+            - *asks-for-account
+            - *claim-blocked
+
+  - title: "Auto-claim errors stay in the Auto-claim section"
+    step: true
+    text: |
+      The switch's failures used to land in Manual claim's result line, and
+      every toggle cleared that line, wiping a manual claim's result. Each
+      section now has its own. Here the view is told the node runs with
+      auto-claim on while no node is running, so switching it off fails the
+      way it does after a shutdown.
+    steps:
+      - title: "A valid config, node not started"
+        run: "sh /tmp/bcui-scenarios/mk.sh ac-error valid"
+      - title: "Switch auto-claim off without a node"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/ac-error/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *mining-tab
+            - *pause-short
+            - name: "The view believes the node runs"
+              action: set_property
+              find_by: "chainOnline"
+              find_value: "false"
+              property: "nodeRunning"
+              value: true
+            - name: "pow_status has answered"
+              action: set_property
+              find_by: "chainOnline"
+              find_value: "false"
+              property: "powStatusKnown"
+              value: true
+            - name: "auto-claim is on"
+              action: set_property
+              find_by: "chainOnline"
+              find_value: "false"
+              property: "autoClaimArmed"
+              value: true
+            - name: "with a target"
+              action: set_property
+              find_by: "chainOnline"
+              find_value: "false"
+              property: "claimTargets"
+              value: [{address: "aa01", thresholdLepta: "2000000000", balanceLepta: "0", balanceKnown: true, reached: false, noCap: false}]
+            - *pause-short
+            - name: "The switch can be used"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "autoClaimSwitch"
+              property: "enabled"
+              value: true
+            - name: "Switch auto-claim off"
+              action: click_object
+              find_by: "objectName"
+              find_value: "autoClaimSwitch"
+            - &failure-back
+              name: "(the failure comes back)"
+              action: sleep
+              ms: 3000
+            - name: "Nothing under Manual claim (hidden now, so its text is what shows it)"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "claimResultText"
+              property: "text"
+              value: ""
+            - &failure-shown
+              name: "The failure shows under Auto-claim"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "autoClaimResultText"
+              property: "visible"
+              value: true
+            - name: "and the switch is back on, as auto-claim still is"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "autoClaimSwitch"
+              property: "checked"
+              value: true
+            - name: "Now auto-claim is off"
+              action: set_property
+              find_by: "chainOnline"
+              find_value: "false"
+              property: "autoClaimArmed"
+              value: false
+            - *pause-short
+            - name: "Switch it on: a target below its threshold, so it goes to the node"
+              action: click_object
+              find_by: "objectName"
+              find_value: "autoClaimSwitch"
+            - *failure-back
+            - name: "No popup"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "autoClaimNeedsTargets"
+              property: "opened"
+              value: false
+            - *failure-shown
+            - name: "and the switch is back off"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "autoClaimSwitch"
+              property: "checked"
+              value: false
+
+  - title: "Auto-claim with no targets: Set up auto-claim (issue M)"
+    step: true
+    text: |
+      A config written by 0.3.4–0.4.0's Advanced setup says `targets: []`,
+      which the node reads as "no auto-claim": the default target is not added
+      back. Once the running node reports that, the Auto-claim section says
+      why, and switching auto-claim on asks for an account first instead: Set
+      up opens the target editor, starting from the node's default (PoWClaim,
+      up to 2 TestToken). Save writes the targets, closes the dialog and
+      restarts the node, which reads them when it starts and arms auto-claim by
+      itself once it is online. Mining that was off stays off. The node has no
+      peers, so it stays up through the restart (one with only an unreachable
+      peer shuts itself down after about 20 s). pow_status's answer is handed
+      in; the save and the restart are real.
+    steps:
+      - title: "A config with auto-claim off, chosen"
+        run: "sh /tmp/bcui-scenarios/mk.sh setup-ac isolated-off"
+      - title: "Start, set up auto-claim, Save & restart"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/setup-ac/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *mining-tab
+            - *start
+            - *running
+            - *pause-node
+            - name: "pow_status answers"
+              action: set_property
+              find_by: "chainOnline"
+              find_value: "false"
+              property: "powStatusKnown"
+              value: true
+            - name: "with no targets"
+              action: set_property
+              find_by: "chainOnline"
+              find_value: "false"
+              property: "claimTargets"
+              value: []
+            - *pause-short
+            - &switch-off
+              name: "The switch is off"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "autoClaimSwitch"
+              property: "checked"
+              value: false
+            - name: "The section says why"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "autoClaimHint"
+              property: "text"
+              value: "Auto-claim is off: no account is set for it to pay. Switch it on to choose one."
+            - &switch-on
+              name: "Switch auto-claim on"
+              action: click_object
+              find_by: "objectName"
+              find_value: "autoClaimSwitch"
+            - *pause-short
+            - &asks-for-targets
+              name: "It asks for an account first"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "autoClaimNeedsTargets"
+              property: "opened"
+              value: true
+            - *switch-off
+            - name: "Cancel"
+              action: click_object
+              find_by: "objectName"
+              find_value: "autoClaimNeedsTargetsCancel"
+            - *pause-short
+            - name: "Nothing opens"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "autoClaimSetupDialog"
+              property: "opened"
+              value: false
+            - *switch-on
+            - *pause-short
+            - *asks-for-targets
+            - &set-up
+              name: "Set up"
+              action: click_object
+              find_by: "objectName"
+              find_value: "autoClaimNeedsTargetsGo"
+            - *pause-step
+            - name: "The dialog opens"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "autoClaimSetupDialog"
+              property: "opened"
+              value: true
+            - *default-target
+            - name: "One target: the node's default"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "autoClaimSetupTargets"
+              property: "targetCount"
+              value: 1
+            - name: "Cancel"
+              action: click_object
+              find_by: "objectName"
+              find_value: "autoClaimSetupCancel"
+            - *pause-short
+            - name: "Closed, nothing saved"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "autoClaimSetupDialog"
+              property: "opened"
+              value: false
+            - *switch-on
+            - *pause-short
+            - *set-up
+            - *pause-step
+            - name: "Save & restart"
+              action: click_object
+              find_by: "objectName"
+              find_value: "autoClaimSetupSave"
+            - name: "(saving)"
+              action: sleep
+              ms: 3000
+            - name: "The dialog closes as the restart begins"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "autoClaimSetupDialog"
+              property: "opened"
+              value: false
+            - &restart-pause
+              name: "(the node stops and starts again)"
+              action: sleep
+              ms: 25000
+            - &runs-again
+              name: "The node runs again"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "nodeRunButton"
+              property: "text"
+              value: "Stop Node"
+            - name: "Mining is still off"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "fundMiningButton"
+              property: "text"
+              value: "Fund"
+      - title: "On disk: PoWClaim, up to 2 TestToken, in place of the empty list; two starts"
+        run: |
+          set -eu; C=/tmp/bcui-scenarios/setup-ac/node/user_config.yaml
+          if grep -Fq 'targets: []' "$C"; then echo "still empty"; exit 1; fi
+          test "$(grep -c '^    - public_key:' "$C")" -eq 1
+          grep -Fqx '    - public_key: 694dd7952307bb92bad3e431f2cbe486851e5a04034dd0840fe9c1546d18d027' "$C"
+          grep -Fqx '      threshold: 2000000000' "$C"
+          n=$(cat /tmp/bcui-scenarios/setup-ac/node/logs/logos-blockchain.log.2* | grep -c "Service 'Tracing' is ready.")
+          echo "node starts: $n"; test "$n" -eq 2
+          echo "M on disk: PoWClaim target saved"
+        expect_contains: ["M on disk: PoWClaim target saved"]
+
+  - title: "Save & restart: mining comes back on; a Stop during it wins"
+    step: true
+    text: |
+      The restart is the backend's, so it carries on if the view goes away.
+      A Stop during it (quitting sends one too) leaves the node stopped: it
+      cancels the start still to come, or stops the node again if the start
+      has begun. Mining that was on when the restart began comes back on with
+      the node. This node has no peers and is online 10 s after a start; the
+      backend is driven through its replica, since Fund waits for a synced
+      node. A restart here takes milliseconds, so the Stop can land on either
+      side of the start; what is checked is that nothing starts after it.
+    steps:
+      - title: "An isolated node's config, already chosen"
+        run: "sh /tmp/bcui-scenarios/mk.sh restart isolated"
+      - title: "Mine, restart; restart again and Stop during it"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/restart/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *start
+            - *running
+            - *pause-node
+            - name: "Mining on"
+              action: call_method
+              find_by: "nodeModuleReachable"
+              find_value: "true"
+              method: "powStartMining"
+            - *pause-short
+            - &mining-on
+              name: "Mining is on"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "fundMiningButton"
+              property: "text"
+              value: "Stop Mining"
+            - &restart
+              name: "Restart"
+              action: call_method
+              find_by: "nodeModuleReachable"
+              find_value: "true"
+              method: "restartBlockchain"
+            - *restart-pause
+            - *runs-again
+            - name: "Mining is back on"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "fundMiningButton"
+              property: "text"
+              value: "Stop Mining"
+            - *restart
+            - name: "Stop while it stops"
+              action: call_method
+              find_by: "nodeModuleReachable"
+              find_value: "true"
+              method: "stopBlockchain"
+            - name: "(the stop lands; nothing starts after it)"
+              action: sleep
+              ms: 25000
+            - name: "The node stays stopped"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "nodeRunButton"
+              property: "text"
+              value: "Start Node"
+      - title: "The node's log: mining after the restart, and a stop last"
+        run: |
+          cat /tmp/bcui-scenarios/restart/node/logs/logos-blockchain.log.2* | awk '
+            /Service .Tracing. is ready/ { starts++; last = "start" }
+            /was cancelled/ { last = "stop" }
+            /PoW mining started/ { if (starts >= 2) resumed = 1 }
+            END {
+              print "node starts: " starts ", mining after the restart: " (resumed ? "yes" : "no") ", last: " last
+              if (starts < 2 || !resumed || last != "stop") exit 1
+              print "restart on disk: ok"
+            }'
+        expect_contains: ["restart on disk: ok"]
+
+  - title: "Targets an account already holds"
+    step: true
+    text: |
+      Auto-claim stops paying an account once it holds the target's threshold,
+      and turns itself off when every target is there. The target editor shows
+      each target's balance and says when one is already met; Save stays off
+      while every target is met, and a threshold of 0 is refused. When the
+      node has turned auto-claim off that way, switching it on asks to change
+      the targets first: the same dialog, starting from the current targets.
+      A target row names its account once, beside its address (it used to
+      repeat the short address before the full one). No node runs; the view
+      is handed the node's answers and the balances.
+    steps:
+      - title: "A valid config, node not started"
+        run: "sh /tmp/bcui-scenarios/mk.sh met valid"
+      - title: "The default target already met, then every target met"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/met/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *mining-tab
+            - *pause-short
+            - name: "The view believes the node runs"
+              action: set_property
+              find_by: "chainOnline"
+              find_value: "false"
+              property: "nodeRunning"
+              value: true
+            - name: "pow_status has answered"
+              action: set_property
+              find_by: "chainOnline"
+              find_value: "false"
+              property: "powStatusKnown"
+              value: true
+            - name: "with no targets"
+              action: set_property
+              find_by: "chainOnline"
+              find_value: "false"
+              property: "claimTargets"
+              value: []
+            - name: "Two accounts"
+              action: set_property
+              find_by: "chainOnline"
+              find_value: "false"
+              property: "accounts"
+              value: [{address: "694dd7952307bb92bad3e431f2cbe486851e5a04034dd0840fe9c1546d18d027", name: "PoWClaim", label: "PoWClaim · 694dd795…18d027"}, {address: "06d7db1bbd589f48eab1d133de24e84b61976bfb1ba247c979a9759d7c63cd0d", name: "LeaderFunding", label: "LeaderFunding · 06d7db1b…63cd0d"}]
+            - name: "PoWClaim holds 2 TestToken, LeaderFunding nothing"
+              action: set_property
+              find_by: "chainOnline"
+              find_value: "false"
+              property: "accountBalances"
+              value: {"694dd7952307bb92bad3e431f2cbe486851e5a04034dd0840fe9c1546d18d027": "2000000000", "06d7db1bbd589f48eab1d133de24e84b61976bfb1ba247c979a9759d7c63cd0d": "0"}
+            - *pause-short
+            - *switch-on
+            - *pause-short
+            - *asks-for-targets
+            - &nothing-sent
+              name: "Nothing went to the node (it isn't running, so a call would fail)"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "autoClaimResultText"
+              property: "visible"
+              value: false
+            - *set-up
+            - *pause-step
+            - name: "The default target is already met"
+              # Only a target row with a known balance shows this text.
+              action: wait_for
+              texts: ["Already holds 2\u00a0TestToken: auto-claim won't pay this one."]
+              timeout: 10000
+            - &row-name
+              name: "The row names its account once"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "setupPowTargetName"
+              property: "text"
+              value: "PoWClaim"
+            - &all-met
+              name: "The dialog says auto-claim would turn straight off"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "autoClaimSetupAllMet"
+              property: "shown"
+              value: true
+            - &save-off
+              name: "Save is off"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "autoClaimSetupSave"
+              property: "enabled"
+              value: false
+            - name: "Pick LeaderFunding, as arrow-down does"
+              action: call_method
+              find_by: "objectName"
+              find_value: "setupPowAccountCombo"
+              method: "incrementCurrentIndex"
+            - name: "Pick LeaderFunding, as arrow-down does"
+              action: call_method
+              find_by: "objectName"
+              find_value: "setupPowAccountCombo"
+              method: "incrementCurrentIndex"
+            - name: "A threshold of 0"
+              action: set_text
+              find_by: "objectName"
+              find_value: "setupPowThresholdField"
+              value: "0"
+            - *pause-short
+            - name: "is refused"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "setupPowAddTargetButton"
+              property: "enabled"
+              value: false
+            - name: "A threshold of 1"
+              action: set_text
+              find_by: "objectName"
+              find_value: "setupPowThresholdField"
+              value: "1"
+            - *pause-short
+            - name: "can be added"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "setupPowAddTargetButton"
+              property: "enabled"
+              value: true
+            - name: "Add"
+              action: click_object
+              find_by: "objectName"
+              find_value: "setupPowAddTargetButton"
+            - *pause-short
+            - name: "Two targets"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "autoClaimSetupTargets"
+              property: "targetCount"
+              value: 2
+            - name: "The new one shows its balance"
+              action: wait_for
+              texts: ["Holds 0\u00a0TestToken"]
+              timeout: 10000
+            - name: "One target still pays, so no warning"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "autoClaimSetupAllMet"
+              property: "shown"
+              value: false
+            - name: "and Save is on"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "autoClaimSetupSave"
+              property: "enabled"
+              value: true
+            - &setup-cancel
+              name: "Cancel"
+              action: click_object
+              find_by: "objectName"
+              find_value: "autoClaimSetupCancel"
+            - *pause-short
+            - name: "Now the node has a target, already reached"
+              action: set_property
+              find_by: "chainOnline"
+              find_value: "false"
+              property: "claimTargets"
+              value: [{address: "694dd7952307bb92bad3e431f2cbe486851e5a04034dd0840fe9c1546d18d027", thresholdLepta: "2000000000", balanceLepta: "2000000000", balanceKnown: true, reached: true, noCap: false}]
+            - name: "and has turned auto-claim off"
+              action: set_property
+              find_by: "chainOnline"
+              find_value: "false"
+              property: "autoClaimSelfDisarmed"
+              value: true
+            - *pause-short
+            - name: "The section says why it is off"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "autoClaimHint"
+              property: "text"
+              value: "Every target has reached the balance it stops at, so the node turned auto-claim off. Switch it on to change the targets."
+            - name: "The target row names the account once"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "claimTargetAccount"
+              property: "text"
+              value: "PoWClaim"
+            - *switch-on
+            - *pause-short
+            - name: "It asks to change the targets first"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "autoClaimNeedsTargets"
+              property: "title"
+              value: "Change the targets first"
+            - *switch-off
+            - *nothing-sent
+            - name: "Change targets"
+              action: click_object
+              find_by: "objectName"
+              find_value: "autoClaimNeedsTargetsGo"
+            - *pause-step
+            - name: "The dialog opens on the current targets"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "autoClaimSetupDialog"
+              property: "title"
+              value: "Change auto-claim targets"
+            - name: "One target, the node's"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "autoClaimSetupTargets"
+              property: "targetCount"
+              value: 1
+            - *row-name
+            - *all-met
+            - *save-off
+            - *setup-cancel
+
+  - title: "Accounts in alphabetical order"
+    step: true
+    text: |
+      The node lists its accounts in a new order on every start (its wallet
+      keeps them in a hash map), and every account list used to follow it.
+      The app now sorts them by name, the keystore's title, with unnamed keys
+      last by address. Checked through the claim box, before and after a
+      restart.
+    steps:
+      - title: "A valid config, already chosen"
+        run: "sh /tmp/bcui-scenarios/mk.sh sorted valid"
+      - title: "Start, read the order, restart, read it again"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/sorted/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *mining-tab
+            - *pause-short
+            - *start
+            - *running
+            - *pause-node
+            - *pick-next
+            - &first-blendzk
+              name: "First: BlendZk"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "claimAccountCombo"
+              property: "displayText"
+              value: "BlendZk · f5c8a73d…5baf1a"
+            - *pick-next
+            - name: "Then LeaderFunding"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "claimAccountCombo"
+              property: "displayText"
+              value: "LeaderFunding · 06d7db1b…63cd0d"
+            - *pick-next
+            - name: "Then PoWClaim"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "claimAccountCombo"
+              property: "displayText"
+              value: "PoWClaim · 694dd795…18d027"
+            - name: "Stop"
+              action: click_object
+              find_by: "objectName"
+              find_value: "nodeRunButton"
+            - *stopped
+            - *start
+            - *running
+            - *pause-node
+            - *clear
+            - *pause-short
+            - *pick-next
+            - *first-blendzk
+
+  - title: "Channel Deposit: the picked account's notes"
+    step: true
+    text: |
+      The notes a deposit spends come from the running node, asked for when a
+      source account is picked. A source picked while the node was stopped
+      used to count as loaded without asking, so its notes never came, not
+      even after the node started. Now the request goes out once the node
+      runs. And a reply only counts for the account still picked: one for an
+      account switched away from is dropped. No node runs here, so the view
+      is told the node started, and the request it sends fails visibly.
+    steps:
+      - title: "A valid config, already chosen"
+        run: "sh /tmp/bcui-scenarios/mk.sh deposit valid"
+      - title: "Pick a source with the node stopped, then start it"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/deposit/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *pause-short
+            - name: "Two accounts"
+              action: set_property
+              find_by: "objectName"
+              find_value: "depositSourcePicker"
+              property: "model"
+              value: [{label: "Alpha", address: "aa01"}, {label: "Beta", address: "bb02"}]
+            - *pause-short
+            - name: "Pick Alpha, as arrow-down does"
+              action: call_method
+              find_by: "objectName"
+              find_value: "depositSourcePicker"
+              method: "incrementCurrentIndex"
+            - *pause-short
+            - name: "The node is stopped, so nothing was asked"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "depositNoteSelector"
+              property: "errorText"
+              value: ""
+            - name: "The node starts"
+              action: set_property
+              find_by: "objectName"
+              find_value: "channelDepositView"
+              property: "nodeRunning"
+              value: true
+            - name: "(the request goes out)"
+              action: sleep
+              ms: 3000
+            - name: "Alpha's notes were asked for (no node answers, so it fails)"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "depositNoteSelector"
+              property: "errorText"
+              value: "Error: The node is not running."
+            - name: "A late reply for Beta"
+              action: call_method
+              find_by: "objectName"
+              find_value: "channelDepositView"
+              method: "setNotes"
+              args: ["bb02", "{\"notes\": [{\"noteId\": \"n1\", \"value\": \"1000\"}], \"tip\": \"\"}"]
+            - *pause-short
+            - name: "is not shown for Alpha"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "depositNoteSelector"
+              property: "noteCount"
+              value: 0
+            - name: "Alpha's own reply"
+              action: call_method
+              find_by: "objectName"
+              find_value: "channelDepositView"
+              method: "setNotes"
+              args: ["aa01", "{\"notes\": [{\"noteId\": \"n1\", \"value\": \"1000\"}], \"tip\": \"\"}"]
+            - *pause-short
+            - name: "is"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "depositNoteSelector"
+              property: "noteCount"
+              value: 1
+
+  - title: "Transfer: the From account's balance is live"
+    step: true
+    text: |
+      "Available" and the check that blocks an amount over it used to read the
+      account list's copy of each balance, taken when the list was published
+      (before balances are fetched) and never refreshed. They now read the
+      live balances, so they follow a balance as it changes; an unknown
+      balance blocks nothing. No node runs: the view is handed the account
+      list and the balances.
+    steps:
+      - title: "A valid config, already chosen"
+        run: "sh /tmp/bcui-scenarios/mk.sh transfer valid"
+      - title: "Pick From, change its balance, watch Available"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/transfer/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *pause-short
+            - name: "One account, whose list copy says 1 lepta"
+              action: set_property
+              find_by: "objectName"
+              find_value: "transferView"
+              property: "accountRows"
+              value: [{label: "Alpha", address: "aa01", balance: "1"}]
+            - name: "while its live balance is 2 TestToken"
+              action: set_property
+              find_by: "objectName"
+              find_value: "transferView"
+              property: "accountBalances"
+              value: {"aa01": "2000000000"}
+            - *pause-short
+            - name: "Pick Alpha, as arrow-down does"
+              action: call_method
+              find_by: "objectName"
+              find_value: "transferFromCombo"
+              method: "incrementCurrentIndex"
+            - *pause-short
+            - name: "Available is the live balance"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "transferAvailable"
+              property: "text"
+              value: "Available: 2\u00a0TestToken"
+            - name: "Send 3"
+              action: set_text
+              find_by: "objectName"
+              find_value: "transferAmountField"
+              value: "3"
+            - *pause-short
+            - name: "More than it holds"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "transferView"
+              property: "overBalance"
+              value: true
+            - name: "The balance grows to 5 TestToken"
+              action: set_property
+              find_by: "objectName"
+              find_value: "transferView"
+              property: "accountBalances"
+              value: {"aa01": "5000000000"}
+            - *pause-short
+            - name: "Available follows"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "transferAvailable"
+              property: "text"
+              value: "Available: 5\u00a0TestToken"
+            - name: "and 3 is fine now"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "transferView"
+              property: "overBalance"
+              value: false
+            - name: "No balance known for it"
+              action: set_property
+              find_by: "objectName"
+              find_value: "transferView"
+              property: "accountBalances"
+              value: {}
+            - *pause-short
+            - name: "blocks nothing"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "transferView"
+              property: "overBalance"
+              value: false
+
+  - title: "Accounts that hold nothing read 0"
+    step: true
+    text: |
+      For an account of its own with no notes, the node answers "Unknown
+      wallet address." That is every new account, and an account whose last
+      note was just spent. The app took it for a failed read: a new account
+      showed no balance, an emptied one kept its old balance, and Channel
+      Deposit showed the answer as an error. Once the node is online it is
+      an empty account: balance 0, no notes. (Before that, the same answer
+      can come for an account whose funds are in blocks the node has not
+      applied yet, so it is still not read as 0.) This node has no peers, so
+      its accounts hold nothing; it is online 10 s after a start, and
+      balances are read again every 30 s while it is.
+    steps:
+      - title: "An isolated node's config, already chosen"
+        run: "sh /tmp/bcui-scenarios/mk.sh empty isolated"
+      - title: "Start, pick an account for Transfer and for Channel Deposit"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/empty/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *start
+            - *running
+            - *pause-node
+            - name: "Transfer: pick From, as arrow-down does"
+              action: call_method
+              find_by: "objectName"
+              find_value: "transferFromCombo"
+              method: "incrementCurrentIndex"
+            - name: "Available: 0, once the node is online"
+              action: wait_for
+              texts: ["Available: 0\u00a0TestToken"]
+              timeout: 90000
+            - name: "Channel Deposit: pick a source"
+              action: call_method
+              find_by: "objectName"
+              find_value: "depositSourcePicker"
+              method: "incrementCurrentIndex"
+            - *pause-short
+            - name: "A source is picked"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "depositNoteSelector"
+              property: "addressChosen"
+              value: true
+            - name: "(its notes are asked for)"
+              action: sleep
+              ms: 3000
+            - name: "The answer came"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "depositNoteSelector"
+              property: "loading"
+              value: false
+            - name: "and it is no notes, not an error"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "depositNoteSelector"
+              property: "errorText"
+              value: ""
+
+  - title: "Total stake: a figure, not a key"
+    step: true
+    text: |
+      The dashboard's stake tile was labelled "Stake", like the account named
+      Stake, and when every staked note sat on one key it showed that key's
+      address. On a mining node that is usually the PoW claim key, not a
+      stake key, and any key's notes count. The tile is now "Total stake",
+      and the line beneath counts notes, and keys when there is more than
+      one. No node runs: the dashboard is handed the stake.
+    steps:
+      - title: "A valid config, node not started"
+        run: "sh /tmp/bcui-scenarios/mk.sh stake valid"
+      - title: "Stake on one key, then on two"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/stake/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *pause-short
+            - name: "5 TestToken staked"
+              action: set_property
+              find_by: "objectName"
+              find_value: "nodeDashboard"
+              property: "stakeTotal"
+              value: "5000000000"
+            - name: "in 3 notes"
+              action: set_property
+              find_by: "objectName"
+              find_value: "nodeDashboard"
+              property: "stakeNoteCount"
+              value: 3
+            - name: "all on one key"
+              action: set_property
+              find_by: "objectName"
+              find_value: "nodeDashboard"
+              property: "stakeAddresses"
+              value: ["694dd7952307bb92bad3e431f2cbe486851e5a04034dd0840fe9c1546d18d027"]
+            - *pause-short
+            - name: "The tile is Total stake"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "stakeCard"
+              property: "label"
+              value: "Total stake (TestToken)"
+            - name: "and counts notes, with no address"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "stakeCard"
+              property: "caption"
+              value: "3 note(s)"
+            - name: "The notes spread over two keys"
+              action: set_property
+              find_by: "objectName"
+              find_value: "nodeDashboard"
+              property: "stakeAddresses"
+              value: ["694dd7952307bb92bad3e431f2cbe486851e5a04034dd0840fe9c1546d18d027", "06d7db1bbd589f48eab1d133de24e84b61976bfb1ba247c979a9759d7c63cd0d"]
+            - *pause-short
+            - name: "The line counts the keys too"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "stakeCard"
+              property: "caption"
+              value: "3 note(s) · 2 key(s)"
+
+  - title: "A node that can't reach its peers stops by itself, and the app says so"
+    step: true
+    text: |
+      With every bootstrap peer unreachable, the node gives up catching up
+      and shuts itself down about 20 s after starting ("Initial Block
+      Download failed: AllPeersFailed. Initiating graceful shutdown"). The
+      module keeps answering, with errors, so the app used to go on showing
+      it as running. Now a failed status check reads the node's log: its own
+      shutdown line, from this run, means it stopped. The app stops its side
+      too, says why, and offers Start again.
+    steps:
+      - title: "A valid config, whose one peer is unreachable"
+        run: "sh /tmp/bcui-scenarios/mk.sh selfstop valid"
+      - title: "Start, and wait for the node to give up"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/selfstop/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *start
+            - *running
+            - name: "The app says it stopped, and why"
+              action: wait_for
+              texts: ["The node stopped by itself. Can't reach the configured peers. Check your internet connection; if it keeps happening, the peers in the config may be out of date."]
+              timeout: 90000
+            - name: "Start is offered"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "nodeRunButton"
+              property: "text"
+              value: "Start Node"
+
+  - title: "An earlier run's error doesn't come back"
+    step: true
+    text: |
+      The app reads the node's log to say why it stopped, and that log keeps
+      earlier runs: after a reset, the old run's database error is still in
+      it. It reads back no further than this run's chain recovery, so a node
+      that only lost its peers is not told its database is damaged again.
+      Here the log already holds a database error from before the start.
+    steps:
+      - title: "A valid config, whose one peer is unreachable; an old error in the log"
+        run: |
+          set -eu; sh /tmp/bcui-scenarios/mk.sh oldlog valid
+          L=/tmp/bcui-scenarios/oldlog/node/logs; mkdir -p "$L"
+          printf '%s ERROR logos_blockchain::storage: Storage backend error: Corruption: from an earlier run\n' \
+            "$(date -u +%Y-%m-%dT%H:00:00.000000Z)" > "$L/logos-blockchain.log.$(date -u +%Y-%m-%d-%H)"
+      - title: "Start, and wait for the node to give up"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/oldlog/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *start
+            - *running
+            - name: "The app names this run's cause, not the old one"
+              action: wait_for
+              texts: ["The node stopped by itself. Can't reach the configured peers. Check your internet connection; if it keeps happening, the peers in the config may be out of date."]
+              timeout: 90000
+
+  - title: "Account pickers: Transfer, Channel Deposit, the Fund step"
+    step: true
+    text: |
+      Every account picker behaves like the claim box: nothing is picked until
+      the user picks, a pick stays on its account when the list changes, and
+      an account that leaves the list means no pick. Transfer's From used to
+      start on whichever account came first and move to the new first one
+      after every node start, so Send could pay from an account nobody chose.
+      `address` is what the form holds.
+    steps:
+      - title: "A valid config, already chosen"
+        run: "sh /tmp/bcui-scenarios/mk.sh pickers valid"
+      - title: "The real list, then fixed ones for each picker"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/pickers/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *start
+            - *running
+            - *pause-node
+            - name: "The accounts arrived; Transfer's From is still unpicked"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "transferFromCombo"
+              property: "currentIndex"
+              value: -1
+            - name: "Transfer From: a list arrives"
+              action: set_property
+              find_by: "objectName"
+              find_value: "transferFromCombo"
+              property: "model"
+              value: [{label: "Alpha", address: "aa01"}, {label: "Beta", address: "bb02"}, {label: "Gamma", address: "cc03"}]
+            - *pause-short
+            - name: "Transfer From: nothing picked"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "transferFromCombo"
+              property: "currentIndex"
+              value: -1
+            - name: "Transfer From: arrow-down"
+              action: call_method
+              find_by: "objectName"
+              find_value: "transferFromCombo"
+              method: "incrementCurrentIndex"
+            - name: "Transfer From: arrow-down"
+              action: call_method
+              find_by: "objectName"
+              find_value: "transferFromCombo"
+              method: "incrementCurrentIndex"
+            - name: "Transfer From: Beta picked"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "transferFromCombo"
+              property: "currentValue"
+              value: "bb02"
+            - name: "Transfer From: the same accounts, new order"
+              action: set_property
+              find_by: "objectName"
+              find_value: "transferFromCombo"
+              property: "model"
+              value: [{label: "Gamma", address: "cc03"}, {label: "Alpha", address: "aa01"}, {label: "Beta", address: "bb02"}]
+            - *pause-short
+            - name: "Transfer From: still Beta"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "transferFromCombo"
+              property: "currentValue"
+              value: "bb02"
+            - name: "Transfer From: the form still holds Beta"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "transferFromCombo"
+              property: "address"
+              value: "bb02"
+            - name: "Transfer From: Beta leaves the list"
+              action: set_property
+              find_by: "objectName"
+              find_value: "transferFromCombo"
+              property: "model"
+              value: [{label: "Alpha", address: "aa01"}, {label: "Gamma", address: "cc03"}]
+            - *pause-short
+            - name: "Transfer From: nothing picked"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "transferFromCombo"
+              property: "currentIndex"
+              value: -1
+            - name: "Transfer From: and the form holds nothing"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "transferFromCombo"
+              property: "address"
+              value: ""
+            - name: "Deposit source: a list arrives"
+              action: set_property
+              find_by: "objectName"
+              find_value: "depositSourcePicker"
+              property: "model"
+              value: [{label: "Alpha", address: "aa01"}, {label: "Beta", address: "bb02"}, {label: "Gamma", address: "cc03"}]
+            - *pause-short
+            - name: "Deposit source: nothing picked"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "depositSourcePicker"
+              property: "currentIndex"
+              value: -1
+            - name: "Deposit source: arrow-down"
+              action: call_method
+              find_by: "objectName"
+              find_value: "depositSourcePicker"
+              method: "incrementCurrentIndex"
+            - name: "Deposit source: arrow-down"
+              action: call_method
+              find_by: "objectName"
+              find_value: "depositSourcePicker"
+              method: "incrementCurrentIndex"
+            - name: "Deposit source: Beta picked"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "depositSourcePicker"
+              property: "currentValue"
+              value: "bb02"
+            - name: "Deposit source: the same accounts, new order"
+              action: set_property
+              find_by: "objectName"
+              find_value: "depositSourcePicker"
+              property: "model"
+              value: [{label: "Gamma", address: "cc03"}, {label: "Alpha", address: "aa01"}, {label: "Beta", address: "bb02"}]
+            - *pause-short
+            - name: "Deposit source: still Beta"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "depositSourcePicker"
+              property: "currentValue"
+              value: "bb02"
+            - name: "Deposit source: the form still holds Beta"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "depositSourcePicker"
+              property: "address"
+              value: "bb02"
+            - name: "Deposit source: (let Beta's notes request answer)"
+              action: sleep
+              ms: 3000
+            - name: "Deposit source: Beta holds a note"
+              action: set_property
+              find_by: "objectName"
+              find_value: "depositNoteSelector"
+              property: "notes"
+              value: [{id: "n1", value: "1000"}]
+            - name: "Deposit source: it is listed"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "depositNoteSelector"
+              property: "noteCount"
+              value: 1
+            - name: "Deposit source: Beta leaves the list"
+              action: set_property
+              find_by: "objectName"
+              find_value: "depositSourcePicker"
+              property: "model"
+              value: [{label: "Alpha", address: "aa01"}, {label: "Gamma", address: "cc03"}]
+            - *pause-short
+            - name: "Deposit source: nothing picked"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "depositSourcePicker"
+              property: "currentIndex"
+              value: -1
+            - name: "Deposit source: and the form holds nothing"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "depositSourcePicker"
+              property: "address"
+              value: ""
+            - name: "Deposit source: Beta's notes are gone with it"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "depositNoteSelector"
+              property: "noteCount"
+              value: 0
+            - name: "Deposit source: nothing can be confirmed"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "depositConfirmButton"
+              property: "enabled"
+              value: false
+            - name: "Deposit change key: a list arrives"
+              action: set_property
+              find_by: "objectName"
+              find_value: "depositChangeKeyPicker"
+              property: "model"
+              value: [{label: "Alpha", address: "aa01"}, {label: "Beta", address: "bb02"}, {label: "Gamma", address: "cc03"}]
+            - *pause-short
+            - name: "Deposit change key: nothing picked"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "depositChangeKeyPicker"
+              property: "currentIndex"
+              value: -1
+            - name: "Deposit change key: arrow-down"
+              action: call_method
+              find_by: "objectName"
+              find_value: "depositChangeKeyPicker"
+              method: "incrementCurrentIndex"
+            - name: "Deposit change key: arrow-down"
+              action: call_method
+              find_by: "objectName"
+              find_value: "depositChangeKeyPicker"
+              method: "incrementCurrentIndex"
+            - name: "Deposit change key: Beta picked"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "depositChangeKeyPicker"
+              property: "currentValue"
+              value: "bb02"
+            - name: "Deposit change key: the same accounts, new order"
+              action: set_property
+              find_by: "objectName"
+              find_value: "depositChangeKeyPicker"
+              property: "model"
+              value: [{label: "Gamma", address: "cc03"}, {label: "Alpha", address: "aa01"}, {label: "Beta", address: "bb02"}]
+            - *pause-short
+            - name: "Deposit change key: still Beta"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "depositChangeKeyPicker"
+              property: "currentValue"
+              value: "bb02"
+            - name: "Deposit change key: the form still holds Beta"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "depositChangeKeyPicker"
+              property: "address"
+              value: "bb02"
+            - name: "Deposit change key: Beta leaves the list"
+              action: set_property
+              find_by: "objectName"
+              find_value: "depositChangeKeyPicker"
+              property: "model"
+              value: [{label: "Alpha", address: "aa01"}, {label: "Gamma", address: "cc03"}]
+            - *pause-short
+            - name: "Deposit change key: nothing picked"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "depositChangeKeyPicker"
+              property: "currentIndex"
+              value: -1
+            - name: "Deposit change key: and the form holds nothing"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "depositChangeKeyPicker"
+              property: "address"
+              value: ""
+            - name: "Deposit funding: a list arrives"
+              action: set_property
+              find_by: "objectName"
+              find_value: "depositFundingPicker"
+              property: "model"
+              value: [{label: "Alpha", address: "aa01"}, {label: "Beta", address: "bb02"}, {label: "Gamma", address: "cc03"}]
+            - *pause-short
+            - name: "Deposit funding: nothing picked"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "depositFundingPicker"
+              property: "currentIndex"
+              value: -1
+            - name: "Deposit funding: arrow-down"
+              action: call_method
+              find_by: "objectName"
+              find_value: "depositFundingPicker"
+              method: "incrementCurrentIndex"
+            - name: "Deposit funding: arrow-down"
+              action: call_method
+              find_by: "objectName"
+              find_value: "depositFundingPicker"
+              method: "incrementCurrentIndex"
+            - name: "Deposit funding: Beta picked"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "depositFundingPicker"
+              property: "currentValue"
+              value: "bb02"
+            - name: "Deposit funding: the same accounts, new order"
+              action: set_property
+              find_by: "objectName"
+              find_value: "depositFundingPicker"
+              property: "model"
+              value: [{label: "Gamma", address: "cc03"}, {label: "Alpha", address: "aa01"}, {label: "Beta", address: "bb02"}]
+            - *pause-short
+            - name: "Deposit funding: still Beta"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "depositFundingPicker"
+              property: "currentValue"
+              value: "bb02"
+            - name: "Deposit funding: the form still holds Beta"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "depositFundingPicker"
+              property: "address"
+              value: "bb02"
+            - name: "Deposit funding: Beta leaves the list"
+              action: set_property
+              find_by: "objectName"
+              find_value: "depositFundingPicker"
+              property: "model"
+              value: [{label: "Alpha", address: "aa01"}, {label: "Gamma", address: "cc03"}]
+            - *pause-short
+            - name: "Deposit funding: nothing picked"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "depositFundingPicker"
+              property: "currentIndex"
+              value: -1
+            - name: "Deposit funding: and the form holds nothing"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "depositFundingPicker"
+              property: "address"
+              value: ""
+            - name: "Fund target: a list arrives"
+              action: set_property
+              find_by: "objectName"
+              find_value: "powAccountCombo"
+              property: "model"
+              value: [{label: "Alpha", address: "aa01"}, {label: "Beta", address: "bb02"}, {label: "Gamma", address: "cc03"}]
+            - *pause-short
+            - name: "Fund target: nothing picked"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "powAccountCombo"
+              property: "currentIndex"
+              value: -1
+            - name: "Fund target: arrow-down"
+              action: call_method
+              find_by: "objectName"
+              find_value: "powAccountCombo"
+              method: "incrementCurrentIndex"
+            - name: "Fund target: arrow-down"
+              action: call_method
+              find_by: "objectName"
+              find_value: "powAccountCombo"
+              method: "incrementCurrentIndex"
+            - name: "Fund target: Beta picked"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "powAccountCombo"
+              property: "currentValue"
+              value: "bb02"
+            - name: "Fund target: the same accounts, new order"
+              action: set_property
+              find_by: "objectName"
+              find_value: "powAccountCombo"
+              property: "model"
+              value: [{label: "Gamma", address: "cc03"}, {label: "Alpha", address: "aa01"}, {label: "Beta", address: "bb02"}]
+            - *pause-short
+            - name: "Fund target: still Beta"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "powAccountCombo"
+              property: "currentValue"
+              value: "bb02"
+            - name: "Fund target: the form still holds Beta"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "powAccountCombo"
+              property: "address"
+              value: "bb02"
+            - name: "Fund target: Beta leaves the list"
+              action: set_property
+              find_by: "objectName"
+              find_value: "powAccountCombo"
+              property: "model"
+              value: [{label: "Alpha", address: "aa01"}, {label: "Gamma", address: "cc03"}]
+            - *pause-short
+            - name: "Fund target: nothing picked"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "powAccountCombo"
+              property: "currentIndex"
+              value: -1
+            - name: "Fund target: and the form holds nothing"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "powAccountCombo"
+              property: "address"
+              value: ""
+
+  - title: "Not covered here"
+    text: |
+      - **States still mishandled**: a config the app forgot although it is in
+        its data folder (#114), and where Start fresh and Start a new node put
+        the new node (#115). Their rows join with their fixes.
+      - **Quick start** (rows 1, 14 and 14b): it always dials the module's real
+        bootstrap peers, and this suite stays off the network.
+      - **A real claim**: paying out needs an online node with mined tickets;
+        the claim box is checked with pow_status's answers handed in directly.
+      - **The Mining tab with an online node**, where targets show up through
+        `pow_status` and auto-claim arms itself after Set up auto-claim's
+        restart.
+      - **The view unloaded mid-restart**: Basecamp can unload the app's view;
+        the standalone app can't.

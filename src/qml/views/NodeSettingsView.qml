@@ -27,9 +27,10 @@ ColumnLayout {
     // a path takes effect immediately but does nothing visible until the node
     // runs, so without this the user acts and is told nothing.
     property bool configChangedSinceStart: false
-    // Where the node keeps db/, state/ and logs/. Empty when no config is set
-    // or the node has not run yet.
+    // The node's database folder, or empty when none was found.
     property string nodeDataDir: ""
+    property bool nodeStopping: false
+    property string databaseResetError: ""
     // The keystore, or empty when there is none for this config yet.
     property string nodeKeystorePath: ""
     property bool keysBackedUp: false
@@ -46,10 +47,6 @@ ColumnLayout {
     // ---- windows.13 ----
     // The config's folder (holds keystore.yaml and user_config.yaml).
     property string configDir: ""
-    property bool resetBusy: false
-    property string resetMessage: ""
-    property bool resetOk: false
-    signal resetDatabaseRequested()
     // Built-in LEZ account file, if any.
     property bool lezAccountExists: false
     property string lezAccountPath: ""
@@ -61,6 +58,7 @@ ColumnLayout {
     spacing: Theme.spacing.large
 
     signal startNewNodeRequested()
+    signal resetDatabaseRequested()
 
     // Auto-resume after a Basecamp/UI restart or update (Windows build).
     property bool autoResume: true
@@ -467,8 +465,6 @@ ColumnLayout {
     }
 
     // ---- Destructive ----
-    // Deletes the chain database only. The path shown is the db folder itself,
-    // never the config folder that also holds the keys.
     LogosFrame {
         Layout.fillWidth: true
         padding: Theme.spacing.large
@@ -492,9 +488,11 @@ ColumnLayout {
                 Accessible.name: text
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                text: qsTr("If the node is stuck or will not start, its chain database may be at fault. "
-                           + "Resetting deletes only the database folder below; the node then re-syncs "
-                           + "the chain from its peers, which can take hours.")
+                text: qsTr("If the node is stuck or will not start, its database may be at "
+                           + "fault. Reset and restart deletes the folder below and starts "
+                           + "the node again — it will re-sync the chain from its peers. Your "
+                           + "keys and config files are untouched; PoW tickets mined but not "
+                           + "yet claimed are lost with it.")
                 color: Theme.palette.textSecondary
                 font.pixelSize: Theme.typography.secondaryText
             }
@@ -512,6 +510,7 @@ ColumnLayout {
             }
 
             HashRow {
+                objectName: "settingsDatabasePath"
                 Layout.fillHeight: false
                 visible: root.nodeDataDir.length > 0
                 label: qsTr("Database")
@@ -529,46 +528,24 @@ ColumnLayout {
                 font.pixelSize: Theme.typography.secondaryText
             }
 
-            RowLayout {
-                Layout.fillWidth: true
-                Layout.topMargin: Theme.spacing.small
-                spacing: Theme.spacing.small
-                LogosSwitch {
-                    id: resetConfirm
-                    objectName: "resetConfirmSwitch"
-                    enabled: root.nodeDataDir.length > 0 && !root.nodeRunning
-                }
-                LogosText {
-                    Accessible.name: text
-                    Layout.fillWidth: true
-                    wrapMode: Text.WordWrap
-                    text: root.nodeRunning
-                          ? qsTr("Stop the node to reset its database.")
-                          : qsTr("I have backed up keystore.yaml. Delete the chain database (keys and config are kept).")
-                    font.pixelSize: Theme.typography.secondaryText
-                    color: Theme.palette.textSecondary
-                }
-                LogosButton {
-                    objectName: "resetDatabaseButton"
-                    text: root.resetBusy ? qsTr("Resetting…") : qsTr("Reset database")
-                    enabled: resetConfirm.checked && !root.nodeRunning && !root.resetBusy
-                             && root.nodeDataDir.length > 0
-                    onClicked: {
-                        resetConfirm.checked = false
-                        root.resetDatabaseRequested()
-                    }
-                }
-            }
-
             LogosText {
-                Accessible.name: text
-                objectName: "resetResultText"
+                objectName: "resetDatabaseError"
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                visible: root.resetMessage.length > 0
-                text: root.resetMessage
+                visible: root.databaseResetError.length > 0
+                text: root.databaseResetError
+                color: Theme.palette.error
                 font.pixelSize: Theme.typography.secondaryText
-                color: root.resetOk ? Theme.palette.success : Theme.palette.error
+            }
+
+            LogosButton {
+                objectName: "resetDatabaseButton"
+                Layout.topMargin: Theme.spacing.small
+                Layout.alignment: Qt.AlignRight
+                visible: root.nodeDataDir.length > 0
+                enabled: !root.nodeStopping
+                text: qsTr("Reset and restart")
+                onClicked: root.resetDatabaseRequested()
             }
         }
     }

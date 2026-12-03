@@ -23,6 +23,8 @@ ColumnLayout {
     // Observable selection summary — bindings can't track ListModel reads, so
     // these properties are recomputed explicitly on every selection change.
     property int selectedCount: 0
+    // How many notes are listed.
+    readonly property int noteCount: notesModel.count
     // lepta, as a decimal string: a note value can exceed what a double holds
     // exactly — the faucet note is u64::MAX — so the total is never a number.
     property string selectedTotal: "0"

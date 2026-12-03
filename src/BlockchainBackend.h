@@ -84,6 +84,8 @@ public slots:
     // Overrides of the pure-virtual slots generated from the .rep.
     void startBlockchain() override;
     void stopBlockchain() override;
+    void restartBlockchain() override;
+    void resetDatabase(QString path) override;
     void refreshAccounts() override;
     QVariantMap getBalance(QString addressHex) override;
     QVariantMap transferFunds(QString fromKeyHex, QString toKeyHex, QString amountStr) override;
@@ -124,7 +126,6 @@ public slots:
     QVariantMap powSetMaxThreads(QString maxThreads) override;
     QVariantMap inspectFile(QString path) override;
     QVariantMap imagePreviewFromHex(QString hex) override;
-    QVariantMap resetDatabase() override;
     QVariantMap lezAccount() override;
     QVariantMap lezCreateAccount() override;
     QVariantMap backupLezAccount(QString destinationPath) override;
@@ -153,6 +154,7 @@ public slots:
     QVariantMap getPowConfig(QString configPath) override;
     void refreshAccountRoles();
     QVariantMap powConfigure(QString configPath, QString configJson) override;
+    QVariantMap powConfigureAndRestart(QString configJson) override;
     QVariantMap backupKeystore(QString destinationPath) override;
     QVariantMap showInFolder(QString path) override;
     QVariantMap getKeystoreKeys(QString configPath) override;
@@ -305,7 +307,7 @@ private:
     void refreshResourceUsage();
     // Disk is NOT part of that TODO: nothing in the stack measures it, so this
     // stays once liblogos exposes CPU and memory.
-    [[nodiscard]] QString nodeBaseDir() const;
+    [[nodiscard]] QString nodeFolder() const;
     // The directory the chain database actually sits in, which is not the same
     // place in both layouts — see the .cpp.
     [[nodiscard]] QString nodeDatabaseDir() const;
@@ -352,6 +354,14 @@ private:
     // the liveness timer cannot drift into telling different stories.
     void declareModuleGone();
     const Rule* scanNodeLog() const;
+    // The newest kLogTailBytes of the node log, line by line, oldest first.
+    QStringList nodeLogTailLines() const;
+    // Whether the node logged its own shutdown since this run started.
+    bool nodeShutDownItself() const;
+    QDateTime m_runStartedAt;
+    bool m_selfStopTried = false;
+    // Why the node stopped by itself, said once the reconciling stop lands.
+    QString m_selfStopReason;
     QString newestNodeLogPath() const;
 
     // One reading of the node's `mode`, debounced. Rising is immediate — good
@@ -408,6 +418,7 @@ private:
     // Republishes accountRows from the model. Called after anything that
     // changes which addresses exist or what they are called.
     void publishAccountRows();
+    void publishAccountBalances();
     // One reading of pow_claimable_rewards, straight onto the properties above.
     void pollClaimableRewards();
     // One reading of pow_status. Rides the status poll rather than the claimable
@@ -419,6 +430,17 @@ private:
     // a pow_* call before then stalls every other call and every event, blocks
     // included. Latched per run; the service keeps answering after that.
     bool m_powServiceUp = false;
+    // The last status poll's mode was Online.
+    bool m_chainOnline = false;
+    void stopNode(bool evenIfStopped = false);
+    void finishStop();
+    // restartBlockchain's start, due once its stop lands.
+    bool m_restartPending = false;
+    // resetDatabase's delete, due between that stop and that start.
+    bool m_resetDatabasePending = false;
+    QString m_resetDatabasePath;
+    bool removeNodeDatabase();
+    bool m_resumeMining = false;
     // Resolves miningActive/autoClaimArmed from the readback when there is one
     // and from the intent flags when there is not. Called from both sides so the
     // two can never disagree about which source is in force.

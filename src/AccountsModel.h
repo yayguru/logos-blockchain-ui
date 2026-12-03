@@ -81,6 +81,8 @@ private:
     static QString shortHex(const QString& hex);
     static QString roleLabelOf(const Entry& entry);
     static QString labelOf(const Entry& entry);
+    // The node lists its keys in a new order on every start.
+    static void sortByName(QVector<Entry>& entries);
 
     QVector<Entry> m_entries;
 };
