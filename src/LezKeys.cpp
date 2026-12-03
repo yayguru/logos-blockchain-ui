@@ -300,4 +300,162 @@ std::string hex(const uint8_t* data, size_t len) {
     return s;
 }
 
+// ---- windows.8: BIP-340 signing and LEZ 0.4 per-nonce keys ----
+namespace {
+
+// Scalars mod n.
+U256 nadd(const U256& a, const U256& b) {
+    U256 r; uint64_t c = addTo(r, a, b);
+    if (c || cmp(r, N) >= 0) subTo(r, r, N);
+    return r;
+}
+U256 nneg(const U256& a) { if (isZero(a)) return a; U256 r; subTo(r, N, a); return r; }
+U256 nmul(const U256& a, const U256& b) {
+    U256 r = {{0, 0, 0, 0}};
+    for (int i = 255; i >= 0; --i) {
+        r = nadd(r, r);
+        const U256 t = nadd(r, a);
+        const uint64_t bit = (b.v[i / 64] >> (i % 64)) & 1;
+        const uint64_t mask = 0 - bit;
+        for (int j = 0; j < 4; ++j) r.v[j] = (t.v[j] & mask) | (r.v[j] & ~mask);
+    }
+    return r;
+}
+// 2^256 < 2n, so one conditional subtraction reduces any 256-bit value.
+U256 nreduce(U256 a) { if (cmp(a, N) >= 0) subTo(a, a, N); return a; }
+
+// k*P with the same sequence of point operations for every k (Montgomery ladder).
+// The affine formulas and the inversion are not constant-time (see LezKeys.h).
+Pt mul(const U256& k, const Pt& p) {
+    Pt r0{{}, {}, true};
+    Pt r1 = p;
+    for (int i = 255; i >= 0; --i) {
+        if ((k.v[i / 64] >> (i % 64)) & 1) { r0 = add(r0, r1); r1 = dbl(r1); }
+        else { r1 = add(r0, r1); r0 = dbl(r0); }
+    }
+    return r0;
+}
+const Pt G = {GX, GY, false};
+bool evenY(const Pt& p) { return (p.y.v[0] & 1) == 0; }
+
+Bytes32 taggedHash(const char* tag, const uint8_t* a, size_t na, const uint8_t* b = nullptr, size_t nb = 0,
+                   const uint8_t* c = nullptr, size_t nc = 0) {
+    Sha256 t; t.update(reinterpret_cast<const uint8_t*>(tag), std::strlen(tag));
+    const Bytes32 th = t.final();
+    Sha256 s;
+    s.update(th.data(), 32); s.update(th.data(), 32);
+    s.update(a, na);
+    if (b) s.update(b, nb);
+    if (c) s.update(c, nc);
+    return s.final();
+}
+
+bool liftX(const U256& x, Pt* out) {
+    if (cmp(x, P) >= 0) return false;
+    const U256 seven = {{7, 0, 0, 0}};
+    const U256 y2 = fadd(fmul(fmul(x, x), x), seven);
+    // (p + 1) / 4
+    const U256 e = {{0xFFFFFFFFBFFFFF0CULL, 0xFFFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFFFULL, 0x3FFFFFFFFFFFFFFFULL}};
+    U256 y = fpow(y2, e);
+    if (cmp(fmul(y, y), y2) != 0) return false;
+    if (y.v[0] & 1) y = fsub(U256{{0, 0, 0, 0}}, y);
+    *out = {x, y, false};
+    return true;
+}
+
+void wipe(U256& a) { volatile uint64_t* p = a.v; for (int i = 0; i < 4; ++i) p[i] = 0; }
+
+} // namespace
+
+Bytes32 sha256(const uint8_t* data, size_t len) {
+    Sha256 s; s.update(data, len); return s.final();
+}
+
+bool schnorrSign(const Bytes32& secret, const Bytes32& msg, const Bytes32& aux, std::array<uint8_t, 64>* sig) {
+    U256 d0 = fromBE(secret);
+    if (isZero(d0) || cmp(d0, N) >= 0) return false;
+    const Pt pk = mul(d0, G);
+    U256 d = evenY(pk) ? d0 : nneg(d0);
+    wipe(d0);
+    const Bytes32 px = toBE(pk.x);
+    const Bytes32 auxHash = taggedHash("BIP0340/aux", aux.data(), 32);
+    Bytes32 t = toBE(d);
+    for (int i = 0; i < 32; ++i) t[i] ^= auxHash[i];
+    const Bytes32 rand = taggedHash("BIP0340/nonce", t.data(), 32, px.data(), 32, msg.data(), 32);
+    t.fill(0);
+    U256 k0 = nreduce(fromBE(rand));
+    if (isZero(k0)) { wipe(d); return false; }
+    const Pt r = mul(k0, G);
+    U256 k = evenY(r) ? k0 : nneg(k0);
+    wipe(k0);
+    const Bytes32 rx = toBE(r.x);
+    const U256 e = nreduce(fromBE(taggedHash("BIP0340/challenge", rx.data(), 32, px.data(), 32, msg.data(), 32)));
+    const U256 s = nadd(k, nmul(e, d));
+    wipe(k); wipe(d);
+    const Bytes32 sb = toBE(s);
+    std::memcpy(sig->data(), rx.data(), 32);
+    std::memcpy(sig->data() + 32, sb.data(), 32);
+    // Never hand out a signature that does not verify.
+    return schnorrVerify(px, msg, *sig);
+}
+
+bool schnorrVerify(const Bytes32& xonly, const Bytes32& msg, const std::array<uint8_t, 64>& sig) {
+    Pt pk;
+    if (!liftX(fromBE(xonly), &pk)) return false;
+    Bytes32 rb, sb;
+    std::memcpy(rb.data(), sig.data(), 32);
+    std::memcpy(sb.data(), sig.data() + 32, 32);
+    const U256 r = fromBE(rb), s = fromBE(sb);
+    if (cmp(r, P) >= 0 || cmp(s, N) >= 0) return false;
+    const U256 e = nreduce(fromBE(taggedHash("BIP0340/challenge", rb.data(), 32, xonly.data(), 32, msg.data(), 32)));
+    const Pt R = add(mul(s, G), mul(nneg(e), pk));
+    if (R.inf || !evenY(R)) return false;
+    return cmp(R.x, r) == 0;
+}
+
+Bytes32 keySeed(const Bytes32& secret, unsigned __int128 nonce) {
+    static const uint8_t ds[32] = {'/','L','E','E','/','v','0','.','3','/','K','e','y','S','e','e','d','/'};
+    Sha256 s;
+    s.update(ds, 32);
+    s.update(secret.data(), 32);
+    const uint8_t keyType = 0; // KeyType::Schnorr
+    s.update(&keyType, 1);
+    uint8_t le[16];
+    for (int i = 0; i < 16; ++i) le[i] = (uint8_t)(nonce >> (8 * i));
+    s.update(le, 16);
+    return s.final();
+}
+
+Bytes32 keygen(const Bytes32& seed) {
+    static const uint8_t ds[32] = {'/','L','E','E','/','v','0','.','3','/','K','e','y','G','e','n','/','S','c','h','n','o','r','r','/'};
+    for (int ctr = 0; ctr <= 255; ++ctr) {
+        Sha256 s;
+        s.update(ds, 32);
+        s.update(seed.data(), 32);
+        const uint8_t c = (uint8_t)ctr;
+        s.update(&c, 1);
+        Bytes32 cand = s.final();
+        if (isValidSecret(cand))
+            return cand;
+        cand.fill(0);
+    }
+    return Bytes32{}; // unreachable in practice (2^-32768)
+}
+
+Bytes32 signingKeyAt(const Bytes32& rawSecret, unsigned __int128 nonce) {
+    if (nonce == 0)
+        return rawSecret;
+    Bytes32 seed = keySeed(rawSecret, nonce);
+    const Bytes32 sk = keygen(seed);
+    seed.fill(0);
+    return sk;
+}
+
+Bytes32 xOnlyPublicKeyCt(const Bytes32& secret) {
+    U256 k = fromBE(secret);
+    const Pt p = mul(k, G);
+    wipe(k);
+    return toBE(p.x);
+}
+
 } // namespace lezkeys

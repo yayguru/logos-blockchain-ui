@@ -28,6 +28,8 @@ logos_module(
         src/LezKeys.cpp
         src/LezDepositIndex.h
         src/LezDepositIndex.cpp
+        src/LezTransfer.h
+        src/LezTransfer.cpp
         src/qrcodegen.hpp
         src/qrcodegen.cpp
     # TODO(logos-co/logos-liblogos#219): only for the node module's CPU and

@@ -381,11 +381,29 @@ ColumnLayout {
             width: lezScroll.availableWidth
             spacing: Theme.spacing.medium
 
+            // UI windows.8: the bridge as steps, in status colors.
+            StepStrip {
+                objectName: "lezBridgeSteps"
+                Layout.fillWidth: true
+                readonly property bool hasTo: recipientField.text.trim().length > 0
+                readonly property bool toOk: hasTo && !!d.checked && d.checkError.length === 0 && d.checkPending.length === 0
+                readonly property var pa: Units.parseAmount(amountField.text)
+                readonly property bool amountOk: pa.error.length === 0 && pa.lepta.length > 0 && pa.lepta !== "0"
+                steps: [
+                    { label: qsTr("Recipient"), state: d.checkError.length ? "error" : toOk ? "done" : (hasTo ? "wait" : "current") },
+                    { label: qsTr("Amount"), state: pa.error.length ? "error" : amountOk ? "done" : toOk ? "current" : "todo" },
+                    { label: qsTr("Review"), state: d.phase >= 2 && d.phase !== 4 ? "done" : d.phase === 1 ? "current" : (toOk && amountOk ? "current" : "todo") },
+                    { label: qsTr("Deposit"), state: d.phase === 3 ? "done" : d.phase === 2 ? "wait" : d.phase === 4 ? "error" : "todo" },
+                    { label: qsTr("On LEZ"), state: tracker.pendingCount > 0 ? "wait" : "todo" }
+                ]
+            }
+
             LogosText {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                text: qsTr("Bridge tokens to a LEZ public account. You see the plan and fees first; nothing is sent until you confirm. The deposit format follows the LEZ version the RPC below runs (0.3 or 0.4); for 0.4 it is only built after recent deposits on the chain confirm it.")
+                text: qsTr("Bridge LGO from L1 to a LEZ public account. Plan and fees first; nothing is sent until you confirm.")
                 color: Theme.palette.textSecondary
+                font.pixelSize: Theme.typography.secondaryText
             }
 
             LezAccountCard {
@@ -455,7 +473,7 @@ ColumnLayout {
                 id: recipientField
                 objectName: "lezRecipientField"
                 Layout.fillWidth: true
-                placeholderText: d.v04 ? qsTr("Account id (e.g. 7HFTG…, 44 characters), or the pk from: wallet account get --keys -a Public/<account id>")
+                placeholderText: d.v04 ? qsTr("Paste the LEZ account id (44 characters), or its public key (64 hex)")
                                        : qsTr("e.g. 7JSTY… (44 characters)")
                 enabled: d.phase === 0 || d.phase === 4
                 Accessible.name: qsTr("LEZ recipient account id or public key")
@@ -486,7 +504,10 @@ ColumnLayout {
                         ? (d.v04 ? qsTr("This key's LEZ account is %1. Check it is the address you were given.").arg(String(d.checked.account_id))
                                  : qsTr("LEZ account %1 (public key %2…), LEZ %3 metadata").arg(String(d.checked.account_id)).arg(String(d.checked.public_key).slice(0, 16)).arg(String(d.checked.lez_version)))
                         : qsTr("LEZ account %1, LEZ %2 metadata").arg(String(d.checked.account_id)).arg(String(d.checked.lez_version))
-                color: err.length ? Theme.palette.error : Theme.palette.textSecondary
+                // windows.8: status colors (error / wait / ok).
+                color: err.length ? Theme.palette.error
+                     : (d.checkPending.length || !d.checked) ? Theme.palette.warning
+                     : Theme.palette.success
                 font.pixelSize: Theme.typography.secondaryText
                 wrapMode: Text.WrapAnywhere
                 Accessible.name: text

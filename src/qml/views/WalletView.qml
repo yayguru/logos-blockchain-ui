@@ -7,7 +7,7 @@ import Logos.Controls
 
 import "../controls"
 
-// Wallet section: Accounts, Transfer, LEZ Bridge, Inscribe, and an unfoldable
+// Wallet section: Accounts, Transfer, LEZ Bridge, LEZ Send, Inscribe, and an unfoldable
 // "Others" group (Channel Deposit, Channel Withdraw, SDP), folded by default.
 RowLayout {
     id: root
@@ -121,6 +121,7 @@ RowLayout {
             { label: qsTr("Accounts"), icon: "", stack: 0 },
             { label: qsTr("Transfer"), icon: "", stack: 1 },
             { label: qsTr("LEZ Bridge"), icon: "", stack: 2 },
+            { label: qsTr("LEZ Send"), icon: "", stack: 7 },
             { label: qsTr("Inscribe"), icon: "", stack: 4 },
             { label: qsTr("Others"), icon: "", stack: -1, group: true, open: root.othersOpen }
         ]
@@ -136,7 +137,10 @@ RowLayout {
         var cur = walletStack.currentIndex
         for (var i = 0; i < navSections.length; ++i)
             if (navSections[i].stack === cur) return i
-        return root.onOtherPage ? 4 : 0
+        if (root.onOtherPage)
+            for (var j = 0; j < navSections.length; ++j)
+                if (navSections[j].group) return j
+        return 0
     }
     // Open a page by name (e.g. from a link elsewhere), unfolding its group.
     function showStackPage(i) {
@@ -291,6 +295,17 @@ RowLayout {
                 onPreviewRequested: (kind, requestJson) => root.sdpPreviewRequested(kind, requestJson)
                 onSubmitRequested: (kind, requestJson) => root.sdpSubmitRequested(kind, requestJson)
                 onCopyToClipboard: (text) => root.copyToClipboard(text)
+            }
+
+            // index 7 (UI windows.8)
+            LezSendView {
+                id: lezSendView
+                chain: root.chain
+                lezSupported: root.lezSupported
+                lezAccount: root.lezAccount
+                lezBalance: root.lezBalance
+                onCopyToClipboard: (text) => root.copyToClipboard(text)
+                onLezRefreshRequested: root.lezRefreshRequested()
             }
         }
     }

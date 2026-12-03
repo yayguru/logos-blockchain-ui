@@ -131,6 +131,9 @@ public slots:
     QVariantMap lezDepositRecipient(QString recipient) override;
     QVariantMap lezNetwork() override;
     QVariantMap lezSetRpcUrl(QString url) override;
+    QVariantMap lezSendPrepare(QString recipient, QString amount, QString key) override;
+    QVariantMap lezSendSubmit(QString recipient, QString amount, QString key, QString maxFee) override;
+    QVariantMap lezSendStatus(QString txHash) override;
     QVariantMap createAccount(QString title) override;
     QVariantMap setAccountLabel(QString address, QString label) override;
     QVariantMap qrMatrix(QString text) override;
@@ -200,6 +203,13 @@ private:
     [[nodiscard]] QString lezIndexProgressText() const;
     // getAccount on the LEZ RPC: 1 the account exists, 0 it does not (null), -1 error.
     int lezAccountExists(const QString& accountBase58, QString* error);
+    // windows.8: one checked LEZ public send, built but not signed (see .cpp).
+    struct LezSendPlan;
+    bool lezSendPlan(const QString& recipient, const QString& amount, const QString& key,
+                     LezSendPlan* plan, QVariantMap* out, QString* error);
+    QString m_lezSentHash;      // last send this session, until LEZ has it
+    QString m_lezSentNonce;     // sender nonce it used
+    bool m_lezSendBusy = false;
     // Account id (base58) of an x-only key on the LEZ the RPC runs.
     QString lezAccountIdText(const std::array<uint8_t, 32>& xonly) const;
     [[nodiscard]] QString lezRpcUrl() const;

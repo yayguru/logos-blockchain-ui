@@ -512,6 +512,11 @@ Rectangle {
         function lezRecipient(text, cb) { call(function() { return root.backend.lezDepositRecipient(text) }, cb) }
         function lezNetwork(cb) { call(function() { return root.backend.lezNetwork() }, cb) }
         function lezSetRpcUrl(url, cb) { call(function() { return root.backend.lezSetRpcUrl(url) }, cb) }
+        // LEZ public send (UI windows.8): own LEZ account -> any LEZ public account.
+        readonly property bool lezSendAvailable: !!(root.backend && typeof root.backend.lezSendPrepare === "function")
+        function lezSendPrepare(recipient, amount, key, cb) { call(function() { return root.backend.lezSendPrepare(recipient, amount, key) }, cb) }
+        function lezSendSubmit(recipient, amount, key, maxFee, cb) { call(function() { return root.backend.lezSendSubmit(recipient, amount, key, maxFee) }, cb) }
+        function lezSendStatus(hash, cb) { call(function() { return root.backend.lezSendStatus(hash) }, cb) }
         // File size + image type (windows.13); ui_qml cannot stat files.
         readonly property bool inspectAvailable: !!(root.backend && typeof root.backend.inspectFile === "function")
         function inspectFile(path, cb) { call(function() { return root.backend.inspectFile(path) }, cb) }

@@ -131,6 +131,25 @@ ColumnLayout {
         width: transferScroll.availableWidth
         spacing: Theme.spacing.small
 
+        // UI windows.8: where the transfer is, in colors (ok / wait / error / ready).
+        StepStrip {
+            objectName: "transferSteps"
+            Layout.fillWidth: true
+            Layout.bottomMargin: Theme.spacing.small
+            readonly property bool fromOk: String(transferFromCombo.currentValue || "").trim().length > 0
+            readonly property bool toOk: transferToField.text.trim().length > 0 && root.toError.length === 0
+            readonly property bool amountBad: root.amountError.length > 0 || root.overBalance
+            readonly property bool amountOk: !amountBad && root.amountLepta.length > 0 && root.amountLepta !== "0"
+            readonly property bool sent: root.resultHash.length > 0
+            steps: [
+                { label: qsTr("From"), state: fromOk ? "done" : "current" },
+                { label: qsTr("To"), state: root.toError.length > 0 ? "error" : toOk ? "done" : fromOk ? "current" : "todo" },
+                { label: qsTr("Amount"), state: amountBad ? "error" : amountOk ? "done" : toOk ? "current" : "todo" },
+                { label: qsTr("Review"), state: sent ? "done" : d.reviewing ? "current" : root.formValid ? "current" : "todo" },
+                { label: qsTr("Sent"), state: sent ? "done" : root.resultError.length > 0 ? "error" : d.sending ? "wait" : "todo" }
+            ]
+        }
+
         FieldLabel { text: qsTr("From") }
 
         LogosComboBox {
@@ -175,19 +194,16 @@ ColumnLayout {
             id: transferToField
             objectName: "transferToField"
             Layout.fillWidth: true
-            placeholderText: qsTr("Recipient key — 64 hex characters")
+            placeholderText: qsTr("Paste the recipient's wallet key (64 hex characters)")
             enabled: !d.reviewing
             Accessible.name: qsTr("Recipient wallet key")
         }
 
-        LogosText {
-            Layout.fillWidth: true
-            visible: root.toError.length > 0
-            text: qsTr(root.toError)
-            font.pixelSize: Theme.typography.secondaryText
-            color: Theme.palette.error
-            wrapMode: Text.WordWrap
-            Accessible.name: text
+        StatusLine {
+            objectName: "transferToStatus"
+            kind: root.toError.length > 0 ? "error" : "ok"
+            text: transferToField.text.trim().length === 0 ? ""
+                  : root.toError.length > 0 ? qsTr(root.toError) : qsTr("Valid wallet key")
         }
 
         RowLayout {
@@ -234,13 +250,9 @@ ColumnLayout {
             color: Theme.palette.textSecondary
         }
 
-        LogosText {
-            Layout.fillWidth: true
-            visible: root.overBalance
-            text: qsTr("More than this account holds.")
-            font.pixelSize: Theme.typography.secondaryText
-            color: Theme.palette.error
-            wrapMode: Text.WordWrap
+        StatusLine {
+            kind: "error"
+            text: root.overBalance ? qsTr("More than this account holds.") : ""
         }
 
         // Step 1: Review (fee preview). Step 2: Confirm and send.

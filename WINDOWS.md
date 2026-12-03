@@ -223,6 +223,28 @@ The page therefore does not start a new deposit while one sent from it is not ye
 A deposit with 34-byte metadata, or one to the old-style account id, is accepted on L1 but never credited. The tokens sit in the LEZ channel.
 Recovering them needs the recipient key and the LEZ side; this build does not touch them.
 
+### LEZ Send (UI 0.4.0-windows.8+, LEZ 0.4 only)
+
+**Wallet › LEZ Send** moves LGO from your built-in LEZ account to any **public** LEZ account, inside LEZ (no L1 deposit).
+Four steps, each with its own colour: green done, orange ready / current, yellow waiting, red error.
+
+1. **To**: paste `Public/<account id>` or the id alone (base58, 32 bytes). The page checks it on LEZ (`getAccount`).
+   *Private/...* ids and your own id are refused.
+   An account that has **never been credited** does not exist on LEZ yet. LEZ only creates it if the transaction carries the account's **initial key**
+   (`wallet account show` prints it: 66 hex starting `00`; a 64-hex public key also works).
+   The page asks for it and checks that it gives exactly that id; if an earlier bridge deposit to the id is on L1 it takes the key from there.
+   Without the key it does not let you send: LEZ would reject the transfer and still charge the fee.
+2. **Amount** in LGO. **Max** = balance minus the highest fee. The page shows *Fee ≈ X · up to Y*.
+3. **Review**: amount, the full canonical `Public/<id>`, fee, and a confirm switch. **Sign and send** signs on this PC.
+4. **Sent**: the transaction hash (copy), then *pending* → *applied* (green) or *reverted* (red, fee charged), from `getTransactionReceipt`.
+
+How it is built: the same public `native_token` *Transfer* the LEZ 0.4 wallet sends (BIP-340 Schnorr, one signer, the signer's next key,
+`gas_limit 0`, `tip 0`). The fee is the transaction size in bytes × the storage base fee (about 590 bytes × 8 = 4.7k lepta today).
+`max_fee` = bytes × the storage fee ceiling five blocks ahead. The key in `lez_account.json` signs the first transaction;
+later ones use keys derived from it the same way the LEZ wallet derives them. Nothing about the key is logged or shown.
+The `wallet account import public --secret` command of the 0.4 CLI derives a **different** account from the same hex, so do not import `lez_account.json` there.
+Setting `LOGOS_LEZ_SEND_DRYRUN=1` before Basecamp starts signs and shows the hash but submits nothing (for testing).
+
 ### LEZ deposit tracker and inscription history (windows.10+)
 
 Basecamp does not let UI plugins use the network (*"sandboxed ui_qml modules may not use the network"*).

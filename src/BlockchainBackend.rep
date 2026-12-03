@@ -258,6 +258,21 @@ class BlockchainBackend
     // set with lezSetRpcUrl (https, or http://localhost). "" = build default.
     SLOT(QVariantMap lezNetwork())
     SLOT(QVariantMap lezSetRpcUrl(QString url))
+    // windows.8 (UI 0.4.0-windows.8): send from this node's LEZ public account
+    // (lez_account.json) to any LEZ public account: a LEZ 0.4 native transfer
+    // built and signed here the way `wallet auth-transfer send --from Public/..
+    // --to Public/.. --amount N` does it (see LezTransfer.h), submitted with
+    // sendTransaction. recipient: "Public/<id>" or a bare base58 id. key: only
+    // for an account that does not exist on LEZ yet (its initial key, 66 hex as
+    // `wallet account show` prints it, or its 64-hex public key); "" otherwise.
+    // amount: base units, as getAccountBalance answers them ("" = check the
+    // recipient only). Prepare reads only. Submit re-checks everything, refuses
+    // a fee above maxFee (what the user confirmed), signs and submits; with the
+    // environment variable LOGOS_LEZ_SEND_DRYRUN=1 it signs but submits nothing.
+    // Status: getTransactionReceipt -> { state: pending|ok|reverted, fee }.
+    SLOT(QVariantMap lezSendPrepare(QString recipient, QString amount, QString key))
+    SLOT(QVariantMap lezSendSubmit(QString recipient, QString amount, QString key, QString maxFee))
+    SLOT(QVariantMap lezSendStatus(QString txHash))
     // windows.16: a new wallet account. Takes verified backups of the
     // keystore, the config and lez_account.json first (Documents\LogosBackups),
     // asks the module (windows.6+) to generate a zk key and append it to

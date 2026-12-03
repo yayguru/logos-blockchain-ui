@@ -14,8 +14,12 @@
 //   wallet account import public --private-key <hex>
 //
 // Self-contained (no OpenSSL / libsecp256k1 in the Windows build). Key
-// generation happens once, locally, so the plain affine double-and-add here is
-// fine; it is not used for signing.
+// generation happens once, locally, with a plain affine double-and-add.
+// windows.8 adds BIP-340 signing for the LEZ public send: it uses a Montgomery
+// ladder (the same point operations for every scalar) and wipes secrets after
+// use, but the affine field arithmetic and inversion are NOT constant-time.
+// That is acceptable for a testnet wallet signing a handful of transfers on
+// the user's own machine; it is not a hardened signer.
 namespace lezkeys {
 
 using Bytes32 = std::array<uint8_t, 32>;
@@ -67,5 +71,27 @@ std::array<uint8_t, 34> depositMetadata(const Bytes32& xonly);
 Bytes32 accountIdFromPublicKey(const Bytes32& xonly);
 std::string base58(const uint8_t* data, size_t len);
 std::string hex(const uint8_t* data, size_t len);
+
+// ---- windows.8: signing (LEZ 0.4 public transfer) ----
+Bytes32 sha256(const uint8_t* data, size_t len);
+// BIP-340 Schnorr signature of a 32-byte message (k256 sign_prehash_with_aux_rand,
+// as lee Signature::new does). false if the key is invalid; the signature is
+// verified before it is returned.
+bool schnorrSign(const Bytes32& secret, const Bytes32& msg, const Bytes32& aux, std::array<uint8_t, 64>* sig);
+bool schnorrVerify(const Bytes32& xonly, const Bytes32& msg, const std::array<uint8_t, 64>& sig);
+// lee signing_keys.rs: key_seed = SHA-256("/LEE/v0.3/KeySeed/" padded to 32 ||
+// secret || key type byte (0, Schnorr) || nonce as little-endian u128), and
+// Schnorr keygen = the first valid SHA-256("/LEE/v0.3/KeyGen/Schnorr/" padded
+// || seed || counter byte).
+Bytes32 keySeed(const Bytes32& secret, unsigned __int128 nonce);
+Bytes32 keygen(const Bytes32& seed);
+// The key Basecamp's LEZ account signs with at `nonce`. lez_account.json's
+// private_key IS the account's initial (nonce 0) key: its x-only public key
+// gives the account id. Every later key (nonce >= 1) follows the LEZ wallet's
+// derivation from those same 32 bytes: keygen(keySeed(private_key, nonce)).
+// Each signed transaction commits to the next one, so this must never change.
+Bytes32 signingKeyAt(const Bytes32& rawSecret, unsigned __int128 nonce);
+// xOnlyPublicKey through the ladder above (for signing keys).
+Bytes32 xOnlyPublicKeyCt(const Bytes32& secret);
 
 } // namespace lezkeys

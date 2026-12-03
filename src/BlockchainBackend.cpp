@@ -1,4 +1,5 @@
 #include "BlockchainBackend.h"
+#include "LezTransfer.h"
 #include "qrcodegen.hpp"
 #include "logos_api.h"
 #include "logos_api_client.h"
@@ -4486,7 +4487,7 @@ void BlockchainBackend::lezIndexStep()
         lezIndexSave();
     }
     const bool forward = QDateTime::currentMSecsSinceEpoch() < m_lezIndexWantedUntilMs;
-    quint64 from = 0, to = 0;
+    uint64_t from = 0, to = 0;
     if (!m_lezIndex.nextRange(lib, lezIndexFloor(lib), kLezIndexChunk, forward, &from, &to))
         return;
     m_lezIndexBusy = true;
@@ -4559,7 +4560,7 @@ QString BlockchainBackend::lezIndexProgressText() const
     const quint64 lib = std::max(m_libSlot, m_lezIndexLib);
     const quint64 floor = lezIndexFloor(lib ? lib : m_lezIndex.to());
     const quint64 total = (m_lezIndex.to() > floor) ? m_lezIndex.to() - floor + 1 : 1;
-    const quint64 done = m_lezIndex.to() - std::max(m_lezIndex.from(), floor) + 1;
+    const quint64 done = m_lezIndex.to() - std::max<quint64>(m_lezIndex.from(), floor) + 1;
     const int pct = int(std::min<quint64>(100, done * 100 / total));
     return QStringLiteral("L1 slots %1–%2 read (%3%), %4 bridged accounts known")
         .arg(m_lezIndex.from()).arg(m_lezIndex.to()).arg(pct).arg(m_lezIndex.size());
@@ -4831,8 +4832,11 @@ QVariantMap BlockchainBackend::lezCreateAccount()
     sk.fill(0);
     o.insert(QStringLiteral("created"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
     o.insert(QStringLiteral("note"), QStringLiteral(
-        "Secret key of a LEZ public account. Keep it private and back it up. "
-        "Import into the LEZ wallet with: wallet account import public --private-key <private_key>"));
+        "Secret key of a LEZ public account (LEZ 0.4). Keep it private and back it up. "
+        "private_key signs this account's first transaction; later ones use keys derived from it "
+        "the same way the LEZ 0.4 wallet derives them. Basecamp sends from it directly (LEZ Send). "
+        "Note: wallet account import public --secret derives a different account from the same "
+        "hex, so do not import it there; restore this file instead."));
 
     QSaveFile f(path);
     if (!f.open(QIODevice::WriteOnly))
@@ -4860,9 +4864,371 @@ QVariantMap BlockchainBackend::backupLezAccount(QString destinationPath)
     return result::toVariantMap(r);
 }
 
+// ---- windows.8 (UI 0.4.0-windows.8): LEZ public send ---------------------------
+// Own LEZ account (lez_account.json) -> any LEZ public account: a LEZ 0.4 native
+// transfer built and signed in LezTransfer.cpp exactly as the LEZ wallet's
+// `wallet auth-transfer send` does it (checked byte for byte against the lee
+// crate of logos-execution-zone v0.4.1), submitted with sendTransaction.
+// The secret key is read from lez_account.json only to derive the account's
+// current key commitment and to sign, wiped right after, and never logged,
+// returned or written anywhere.
+namespace {
+// The signature system program's account (lee_core signing_key::signature_program_id()):
+// a public account's current key, after its first signed transaction, is its actor state there.
+const char kLezSignatureProgram[] = "4bfm5whUyngutaHD2uj1kwa6PWtKK6U7URfwq3vHypry";
+const char kLezNativeProgram[] = "11111111111111111111111111111111";
+
+QString u128Text(leztx::u128 v) { return QString::fromStdString(leztx::toString(v)); }
+
+// Little-endian bytes of a JSON actor state ([n, n, ...]).
+QByteArray actorStateBytes(const QJsonObject& account, const char* program)
+{
+    const QJsonArray a = account.value(QStringLiteral("data")).toObject()
+                             .value(QStringLiteral("actor_states")).toObject()
+                             .value(QLatin1String(program)).toArray();
+    QByteArray out;
+    for (const QJsonValue& v : a)
+        out.append(char(v.toInt() & 0xff));
+    return out;
+}
+
+bool readLezSecret(const QString& path, lezkeys::Bytes32* sk)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly))
+        return false;
+    QByteArray all = f.readAll();
+    f.close();
+    QJsonObject o = QJsonDocument::fromJson(all).object();
+    all.fill('\0');
+    QByteArray hexKey = o.value(QStringLiteral("private_key")).toString().toLatin1();
+    o = QJsonObject();
+    QByteArray secret = QByteArray::fromHex(hexKey);
+    hexKey.fill('\0');
+    const bool ok = secret.size() == 32;
+    if (ok)
+        std::memcpy(sk->data(), secret.constData(), 32);
+    secret.fill('\0');
+    return ok && lezkeys::isValidSecret(*sk);
+}
+
+QString rpcErrorText(const QJsonObject& reply)
+{
+    const QJsonObject e = reply.value(QStringLiteral("error")).toObject();
+    QString msg = e.value(QStringLiteral("message")).toString();
+    const QJsonValue data = e.value(QStringLiteral("data"));
+    if (data.isString() && !data.toString().isEmpty())
+        msg += QStringLiteral(": ") + data.toString();
+    else if (data.isObject())
+        msg += QStringLiteral(": ") + QString::fromUtf8(QJsonDocument(data.toObject()).toJson(QJsonDocument::Compact));
+    else if (data.isArray())
+        msg += QStringLiteral(": ") + QString::fromUtf8(QJsonDocument(data.toArray()).toJson(QJsonDocument::Compact));
+    return msg.isEmpty() ? QStringLiteral("LEZ RPC error") : msg;
+}
+
+// A u128 in a JSON reply: the digits from the raw text when a double would lose them.
+QString jsonU128(const QJsonValue& v, const QByteArray& raw, const QString& key)
+{
+    if (v.isString())
+        return v.toString();
+    if (!v.isDouble())
+        return {};
+    const QRegularExpression re(QStringLiteral("\"%1\"\\s*:\\s*([0-9]+)").arg(QRegularExpression::escape(key)));
+    const QRegularExpressionMatch m = re.match(QString::fromUtf8(raw));
+    return m.hasMatch() ? m.captured(1) : QString::number(static_cast<qint64>(v.toDouble()));
+}
+} // namespace
+
+struct BlockchainBackend::LezSendPlan {
+    leztx::Transfer t;
+    lezkeys::Bytes32 zone{};
+    bool ready = false; // complete and affordable: may be signed
+};
+
+// Checks one send and fills `out` for the view. Answers false with *error for a
+// problem the user must fix; true otherwise (plan->ready says whether it can be
+// sent as it is: a recipient-only check, or a recipient that needs its key, is
+// not). Reads the network only; never signs.
+bool BlockchainBackend::lezSendPlan(const QString& recipient, const QString& amount, const QString& key,
+                                    LezSendPlan* plan, QVariantMap* out, QString* error)
+{
+    const auto fail = [&](const QString& why, const char* stage) {
+        *error = why;
+        out->insert(QStringLiteral("stage"), QString::fromLatin1(stage));
+        return false;
+    };
+    const QVariantMap net = lezNetwork();
+    if (!net.value(QStringLiteral("success")).toBool())
+        return fail(QStringLiteral("LEZ is not answering: %1").arg(net.value(QStringLiteral("error")).toString()), "network");
+    if (net.value(QStringLiteral("value")).toMap().value(QStringLiteral("lez_version")).toString() != QLatin1String("0.4"))
+        return fail(QStringLiteral("This send needs LEZ 0.4; the RPC runs an older LEZ."), "network");
+
+    const QVariantMap acc = lezAccount().value(QStringLiteral("value")).toMap();
+    if (!acc.value(QStringLiteral("exists")).toBool())
+        return fail(QStringLiteral("There is no LEZ account on this node yet. Create one under Accounts."), "from");
+    const QByteArray pkBytes = QByteArray::fromHex(acc.value(QStringLiteral("public_key")).toString().toLatin1());
+    if (pkBytes.size() != 32)
+        return fail(QStringLiteral("The LEZ account file is damaged."), "from");
+    lezkeys::Bytes32 pk{};
+    std::memcpy(pk.data(), pkBytes.constData(), 32);
+    leztx::Transfer& t = plan->t;
+    t = leztx::Transfer();
+    t.sender = lezkeys::accountIdV04(pk);
+    const QString senderId = b58Text(t.sender);
+    out->insert(QStringLiteral("sender"), senderId);
+
+    // ---- To ----
+    const QString text = recipient.trimmed();
+    if (text.startsWith(QLatin1String("Private/"), Qt::CaseInsensitive))
+        return fail(QStringLiteral("That is a private account. This sends to public accounts only (Public/<id>)."), "to");
+    if (!leztx::parseAccountId(text.toStdString(), &t.recipient))
+        return fail(QStringLiteral("Not a LEZ account id. Paste Public/<id> or the id alone: 32 bytes in base58, about 44 characters."), "to");
+    const QString recipientId = b58Text(t.recipient);
+    out->insert(QStringLiteral("recipient"), recipientId);
+    if (t.recipient == t.sender)
+        return fail(QStringLiteral("That is this node's own LEZ account."), "to");
+    QJsonObject o; QByteArray raw; QString err;
+    if (!lezRpc(QStringLiteral("getAccount"), QJsonArray{ recipientId }, &o, &raw, &err))
+        return fail(err, "to");
+    if (o.contains(QStringLiteral("error")))
+        return fail(QStringLiteral("LEZ RPC (getAccount): ") + rpcErrorText(o), "to");
+    const bool exists = o.value(QStringLiteral("result")).isObject();
+    out->insert(QStringLiteral("recipient_exists"), exists);
+    if (!exists) {
+        // LEZ only credits an account it knows, or one this transaction proves
+        // (admission evidence: the account's initial key). Without it the
+        // transfer reverts and its fee is still charged.
+        lezkeys::Bytes32 commitment{};
+        QString source;
+        if (!key.trimmed().isEmpty()) {
+            if (!leztx::parseInitialKey(key.trimmed().toStdString(), &commitment))
+                return fail(QStringLiteral("That is not a LEZ initial key: paste the 66 hex characters after \"initial key\" in "
+                                           "`wallet account show`, or the account's 64-hex public key."), "key");
+            if (lezkeys::accountIdFromCommitment(commitment) != t.recipient)
+                return fail(QStringLiteral("That key belongs to %1, not to %2. Check both with the recipient.")
+                                .arg(b58Text(lezkeys::accountIdFromCommitment(commitment)), recipientId), "key");
+            source = QStringLiteral("given");
+        } else {
+            lezIndexKick();
+            if (const lezkeys::DepositIndex::Entry* e = m_lezIndex.find(t.recipient)) {
+                commitment = e->commitment;
+                source = QStringLiteral("l1_deposit");
+            }
+        }
+        if (source.isEmpty()) {
+            out->insert(QStringLiteral("needs_key"), true);
+            out->insert(QStringLiteral("stage"), QStringLiteral("key"));
+            out->insert(QStringLiteral("message"), QStringLiteral(
+                "This account has never been used on LEZ. LEZ credits it only with its initial key: ask the recipient for "
+                "the \"initial key\" line of `wallet account show` (66 hex)."));
+            return true;
+        }
+        if (lezkeys::accountIdFromCommitment(commitment) != t.recipient)
+            return fail(QStringLiteral("The key found for %1 does not give that account id.").arg(recipientId), "key");
+        t.recipientKeyCommitment = commitment;
+        out->insert(QStringLiteral("key_source"), source);
+    }
+    out->insert(QStringLiteral("needs_key"), false);
+
+    // ---- Amount ----
+    if (amount.trimmed().isEmpty()) {
+        out->insert(QStringLiteral("stage"), QStringLiteral("amount"));
+        return true;
+    }
+    if (!leztx::parseU128(amount.trimmed().toStdString(), &t.amount) || t.amount == 0)
+        return fail(QStringLiteral("The amount is a whole number of LEZ base units (as the balance shows), above 0."), "amount");
+
+    // ---- From: nonce, balance, current key ----
+    if (!lezRpc(QStringLiteral("getAccount"), QJsonArray{ senderId }, &o, &raw, &err))
+        return fail(err, "amount");
+    if (o.contains(QStringLiteral("error")))
+        return fail(QStringLiteral("LEZ RPC (getAccount): ") + rpcErrorText(o), "amount");
+    if (!o.value(QStringLiteral("result")).isObject())
+        return fail(QStringLiteral("Your LEZ account holds nothing yet. Bridge LGO to it first (LEZ Bridge)."), "amount");
+    const QJsonObject sa = o.value(QStringLiteral("result")).toObject();
+    const QString nonceText = jsonU128(sa.value(QStringLiteral("nonce")), raw, QStringLiteral("nonce"));
+    if (!leztx::parseU128(nonceText.toStdString(), &t.nonce))
+        return fail(QStringLiteral("LEZ RPC: unexpected account answer (nonce)."), "amount");
+    const QByteArray bal = actorStateBytes(sa, kLezNativeProgram);
+    if (bal.size() > 16)
+        return fail(QStringLiteral("LEZ RPC: unexpected account answer (balance)."), "amount");
+    leztx::u128 balance = 0;
+    for (int i = bal.size() - 1; i >= 0; --i)
+        balance = (balance << 8) | static_cast<uint8_t>(bal[i]);
+    const QByteArray storedKey = actorStateBytes(sa, kLezSignatureProgram);
+    out->insert(QStringLiteral("balance"), u128Text(balance));
+    out->insert(QStringLiteral("nonce"), u128Text(t.nonce));
+
+    lezkeys::Bytes32 sk{};
+    if (!readLezSecret(acc.value(QStringLiteral("path")).toString().isEmpty()
+                           ? QString() : QDir::fromNativeSeparators(acc.value(QStringLiteral("path")).toString()), &sk))
+        return fail(QStringLiteral("Cannot read the LEZ account key."), "from");
+    const lezkeys::Bytes32 current = leztx::commitmentAt(sk, t.nonce);
+    sk.fill(0);
+    const auto expected = leztx::keyState(current);
+    const QByteArray expectedKey(reinterpret_cast<const char*>(expected.data()), int(expected.size()));
+    if (t.nonce == 0 ? (!storedKey.isEmpty() && storedKey != expectedKey) : storedKey != expectedKey)
+        return fail(QStringLiteral("LEZ holds a different signing key for your account than this node derives "
+                                   "(was it used from another wallet?). Nothing is sent."), "from");
+
+    if (!m_lezSentHash.isEmpty() && m_lezSentNonce == u128Text(t.nonce)) {
+        out->insert(QStringLiteral("pending_tx"), m_lezSentHash);
+        return fail(QStringLiteral("Your previous send is still waiting for LEZ. Send again once it is in."), "wait");
+    }
+
+    // ---- Fee ----
+    if (!lezRpc(QStringLiteral("getFeeState"), QJsonArray{}, &o, &raw, &err))
+        return fail(err, "amount");
+    if (o.contains(QStringLiteral("error")) || !o.value(QStringLiteral("result")).isObject())
+        return fail(QStringLiteral("LEZ RPC (getFeeState): ") + rpcErrorText(o), "amount");
+    const QJsonObject fs = o.value(QStringLiteral("result")).toObject();
+    const double baseStorD = fs.value(QStringLiteral("base_fee_stor")).toDouble(-1);
+    if (baseStorD < 1 || baseStorD > 1e15)
+        return fail(QStringLiteral("LEZ RPC: unexpected fee state."), "amount");
+    const uint64_t baseStor = static_cast<uint64_t>(baseStorD);
+    if (!lezRpc(QStringLiteral("getZoneId"), QJsonArray{}, &o, &raw, &err))
+        return fail(err, "amount");
+    const QByteArray zone = QByteArray::fromHex(o.value(QStringLiteral("result")).toString().toLatin1());
+    if (zone.size() != 32)
+        return fail(QStringLiteral("LEZ RPC (getZoneId): unexpected answer."), "amount");
+    std::memcpy(plan->zone.data(), zone.constData(), 32);
+
+    // As the wallet: a native transfer runs no metered code (simulated: 0
+    // cycles), so gas_limit 0; the fee is storage gas on the signed size;
+    // max_fee caps it at the storage base fee after 5 full blocks.
+    t.gasLimit = 0;
+    t.tip = 0;
+    const uint64_t bytes = leztx::signedWireBytes(t);
+    t.maxFee = leztx::feeFor(0, bytes, 0, 0, leztx::storFeeCeiling(baseStor));
+    const leztx::u128 feeNow = leztx::feeFor(0, bytes, 0, 0, baseStor);
+    out->insert(QStringLiteral("wire_bytes"), QString::number(bytes));
+    out->insert(QStringLiteral("fee"), u128Text(feeNow));
+    out->insert(QStringLiteral("max_fee"), u128Text(t.maxFee));
+    out->insert(QStringLiteral("base_fee_stor"), QString::number(baseStor));
+    out->insert(QStringLiteral("amount"), u128Text(t.amount));
+    const leztx::u128 sendable = balance > t.maxFee ? balance - t.maxFee : 0;
+    out->insert(QStringLiteral("max_sendable"), u128Text(sendable));
+    // LEZ holds the fee reserve from the balance before the transfer runs.
+    if (t.amount > sendable)
+        return fail(QStringLiteral("Not enough: %1 + fee up to %2 is more than the balance %3.")
+                        .arg(u128Text(t.amount), u128Text(t.maxFee), u128Text(balance)), "amount");
+    out->insert(QStringLiteral("stage"), QStringLiteral("review"));
+    plan->ready = true;
+    return true;
+}
+
+QVariantMap BlockchainBackend::lezSendPrepare(QString recipient, QString amount, QString key)
+{
+    LezSendPlan plan;
+    QVariantMap out; QString error;
+    if (!lezSendPlan(recipient, amount, key, &plan, &out, &error)) {
+        out.insert(QStringLiteral("error"), error);
+        out.insert(QStringLiteral("ready"), false);
+        return result::toVariantMap(LogosResult{true, out, QVariant()});
+    }
+    out.insert(QStringLiteral("ready"), plan.ready);
+    return result::toVariantMap(LogosResult{true, out, QVariant()});
+}
+
+QVariantMap BlockchainBackend::lezSendSubmit(QString recipient, QString amount, QString key, QString maxFee)
+{
+    if (m_lezSendBusy)
+        return result::toVariantMap(result::err(QStringLiteral("A send is already in progress.")));
+    m_lezSendBusy = true;
+    struct Release { bool* b; ~Release() { *b = false; } } release{&m_lezSendBusy};
+
+    LezSendPlan plan;
+    QVariantMap out; QString error;
+    if (!lezSendPlan(recipient, amount, key, &plan, &out, &error))
+        return result::toVariantMap(result::err(error));
+    if (!plan.ready)
+        return result::toVariantMap(result::err(out.value(QStringLiteral("message")).toString().isEmpty()
+                                                    ? QStringLiteral("The send is not complete.")
+                                                    : out.value(QStringLiteral("message")).toString()));
+    leztx::u128 confirmed = 0;
+    if (!leztx::parseU128(maxFee.trimmed().toStdString(), &confirmed) || plan.t.maxFee > confirmed)
+        return result::toVariantMap(result::err(QStringLiteral("The LEZ fee went up since the review (now up to %1). Review again.")
+                                                    .arg(u128Text(plan.t.maxFee))));
+
+    const QVariantMap acc = lezAccount().value(QStringLiteral("value")).toMap();
+    lezkeys::Bytes32 sk{};
+    if (!readLezSecret(QDir::fromNativeSeparators(acc.value(QStringLiteral("path")).toString()), &sk))
+        return result::toVariantMap(result::err(QStringLiteral("Cannot read the LEZ account key.")));
+    lezkeys::Bytes32 aux{};
+    {
+        quint32 words[8];
+        QRandomGenerator::system()->fillRange(words, 8);
+        std::memcpy(aux.data(), words, 32);
+        std::memset(words, 0, sizeof words);
+    }
+    leztx::Signed s;
+    std::string signError;
+    const bool signedOk = leztx::sign(plan.t, sk, plan.zone, aux, &s, &signError);
+    sk.fill(0);
+    if (!signedOk)
+        return result::toVariantMap(result::err(QStringLiteral("Not signed: %1").arg(QString::fromStdString(signError))));
+    const QString ourHash = QString::fromStdString(lezkeys::hex(s.txHash.data(), 32));
+    out.insert(QStringLiteral("tx_hash"), ourHash);
+    out.insert(QStringLiteral("wire_bytes"), QString::number(s.wire.size()));
+
+    if (qEnvironmentVariableIntValue("LOGOS_LEZ_SEND_DRYRUN") == 1) {
+        out.insert(QStringLiteral("dry_run"), true);
+        out.insert(QStringLiteral("submitted"), false);
+        return result::toVariantMap(LogosResult{true, out, QVariant()});
+    }
+    const QByteArray wire(reinterpret_cast<const char*>(s.wire.data()), int(s.wire.size()));
+    QJsonObject o; QByteArray raw; QString err;
+    if (!lezRpc(QStringLiteral("sendTransaction"), QJsonArray{ QString::fromLatin1(wire.toBase64()) }, &o, &raw, &err))
+        return result::toVariantMap(result::err(QStringLiteral("Not sent: %1").arg(err)));
+    if (o.contains(QStringLiteral("error")))
+        return result::toVariantMap(result::err(QStringLiteral("LEZ refused the transaction: %1").arg(rpcErrorText(o))));
+    const QString theirHash = o.value(QStringLiteral("result")).toString().toLower();
+    out.insert(QStringLiteral("submitted"), true);
+    out.insert(QStringLiteral("dry_run"), false);
+    if (!theirHash.isEmpty())
+        out.insert(QStringLiteral("tx_hash"), theirHash);
+    out.insert(QStringLiteral("hash_matches"), theirHash.isEmpty() || theirHash == ourHash);
+    m_lezSentHash = theirHash.isEmpty() ? ourHash : theirHash;
+    m_lezSentNonce = u128Text(plan.t.nonce);
+    return result::toVariantMap(LogosResult{true, out, QVariant()});
+}
+
+QVariantMap BlockchainBackend::lezSendStatus(QString txHash)
+{
+    static const QRegularExpression hex64(QStringLiteral("^[0-9a-f]{64}$"));
+    const QString h = txHash.trimmed().toLower();
+    if (!hex64.match(h).hasMatch())
+        return result::toVariantMap(result::err(QStringLiteral("Not a LEZ transaction hash.")));
+    QJsonObject o; QByteArray raw; QString err;
+    if (!lezRpc(QStringLiteral("getTransactionReceipt"), QJsonArray{ h }, &o, &raw, &err))
+        return result::toVariantMap(result::err(err));
+    if (o.contains(QStringLiteral("error")))
+        return result::toVariantMap(result::err(QStringLiteral("LEZ RPC (getTransactionReceipt): ") + rpcErrorText(o)));
+    QVariantMap out;
+    out.insert(QStringLiteral("tx_hash"), h);
+    const QJsonValue r = o.value(QStringLiteral("result"));
+    if (!r.isObject()) {
+        out.insert(QStringLiteral("state"), QStringLiteral("pending"));
+        return result::toVariantMap(LogosResult{true, out, QVariant()});
+    }
+    const QJsonObject rec = r.toObject();
+    const bool success = rec.value(QStringLiteral("success")).toBool();
+    const QJsonObject fee = rec.value(QStringLiteral("fee")).toObject();
+    leztx::u128 base = 0, tip = 0;
+    leztx::parseU128(jsonU128(fee.value(QStringLiteral("fee_base")), raw, QStringLiteral("fee_base")).toStdString(), &base);
+    leztx::parseU128(jsonU128(fee.value(QStringLiteral("tip")), raw, QStringLiteral("tip")).toStdString(), &tip);
+    out.insert(QStringLiteral("state"), success ? QStringLiteral("ok") : QStringLiteral("reverted"));
+    out.insert(QStringLiteral("fee_paid"), u128Text(base + tip));
+    if (h == m_lezSentHash) {
+        m_lezSentHash.clear();
+        m_lezSentNonce.clear();
+    }
+    return result::toVariantMap(LogosResult{true, out, QVariant()});
+}
+
 // ---- windows.16: accounts, receive, about ------------------------------------
 
-static const char* const kUiBuild = "0.4.0-windows.7";
+static const char* const kUiBuild = "0.4.0-windows.8";
 static const char* const kModuleMin = "0.4.0-windows.1";
 
 QVariantMap BlockchainBackend::createAccount(QString title)
