@@ -4862,7 +4862,7 @@ QVariantMap BlockchainBackend::backupLezAccount(QString destinationPath)
 
 // ---- windows.16: accounts, receive, about ------------------------------------
 
-static const char* const kUiBuild = "0.4.0-windows.6";
+static const char* const kUiBuild = "0.4.0-windows.7";
 static const char* const kModuleMin = "0.4.0-windows.1";
 
 QVariantMap BlockchainBackend::createAccount(QString title)
@@ -5105,7 +5105,8 @@ QVariantMap BlockchainBackend::checkForUpdate()
                 {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
                  QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),
                  QStringLiteral("-File"), QDir::toNativeSeparators(script),
-                 QStringLiteral("-UserDir"), userDir, QStringLiteral("-CheckOnly")});
+                 QStringLiteral("-UserDir"), userDir, QStringLiteral("-InstalledBuild"), QString::fromLatin1(kUiBuild),
+                 QStringLiteral("-CheckOnly")});
     QTimer::singleShot(120000, proc, [proc]() { if (proc->state() != QProcess::NotRunning) proc->kill(); });
     return result::toVariantMap(LogosResult{true, updateState(), QVariant()});
 #endif
@@ -5127,8 +5128,8 @@ QVariantMap BlockchainBackend::startUpdate()
     // Started through WMI (Win32_Process.Create) so it runs outside Basecamp's
     // process tree and job object: closing Basecamp must not take the updater with it.
     const QString appPid = QString::number(QCoreApplication::applicationPid());
-    const QString cmd = QStringLiteral("powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"%1\" -UserDir \"%2\" -BasecampPid %3 -Yes")
-                            .arg(QDir::toNativeSeparators(script), userDir, appPid);
+    const QString cmd = QStringLiteral("powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"%1\" -UserDir \"%2\" -BasecampPid %3 -InstalledBuild \"%4\" -Yes")
+                            .arg(QDir::toNativeSeparators(script), userDir, appPid, QString::fromLatin1(kUiBuild));
     qint64 pid = 0;
     bool ok = false;
     {
@@ -5157,6 +5158,7 @@ QVariantMap BlockchainBackend::startUpdate()
              QStringLiteral("-File"), QDir::toNativeSeparators(script),
              QStringLiteral("-UserDir"), userDir,
              QStringLiteral("-BasecampPid"), appPid,
+             QStringLiteral("-InstalledBuild"), QString::fromLatin1(kUiBuild),
              QStringLiteral("-Yes")},
             QDir::tempPath(), &pid);
     if (!ok)

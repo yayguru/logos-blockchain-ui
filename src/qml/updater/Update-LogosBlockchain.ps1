@@ -23,6 +23,7 @@
 .PARAMETER CheckOnly    Print the verdict as one JSON line and exit (0 = up to date, 10 = update available, other = error).
 .PARAMETER ManifestUrl  Override the manifest location (must be https://github.com/yayguru/...).
 .PARAMETER ManifestFile Test only: read a local manifest (+ .sig beside it) instead; it must still carry the release signature.
+.PARAMETER InstalledBuild  Build string of the running UI (e.g. 0.4.0-windows.7), passed by the app. When it is the same as or newer than the release in the manifest, nothing is offered: an older release is never installed over a newer build.
 .PARAMETER Yes          Do not wait for Enter before closing Basecamp.
 #>
 [CmdletBinding()]
@@ -32,6 +33,7 @@ param(
   [switch]$CheckOnly,
   [string]$ManifestUrl = 'https://github.com/yayguru/logos-blockchain-ui/releases/latest/download/logos-blockchain-update.json',
   [string]$ManifestFile = '',
+  [string]$InstalledBuild = '',
   [switch]$Yes
 )
 $ErrorActionPreference = 'Stop'
@@ -80,6 +82,19 @@ function Fetch([string]$url, [string]$dest) {
   $wc.Headers.Add('User-Agent', 'LogosBlockchain-updater/' + $UpdaterVersion)
   try { $wc.DownloadFile($url, $dest) } finally { $wc.Dispose() }
 }
+# Compares "0.4.0-windows.N" builds with a release tag "v0.4.0-windows.N".
+# 'newer' / 'equal' / 'older': the installed build against the release; 'unknown' when either does not parse.
+function Compare-UiBuild([string]$installed, [string]$release) {
+  $re = '^v?(\d+)\.(\d+)\.(\d+)-windows\.(\d+)$'
+  $a = [regex]::Match(([string]$installed).Trim(), $re); $b = [regex]::Match(([string]$release).Trim(), $re)
+  if (-not $a.Success -or -not $b.Success) { return 'unknown' }
+  for ($i = 1; $i -le 4; $i++) {
+    $x = [int64]$a.Groups[$i].Value; $y = [int64]$b.Groups[$i].Value
+    if ($x -gt $y) { return 'newer' }
+    if ($x -lt $y) { return 'older' }
+  }
+  return 'equal'
+}
 function Installed-Root([string]$name) {
   $m = Join-Path (Join-Path (Join-Path $UserDir $Kinds[$name]) $name) 'manifest.json'
   if (-not (Test-Path -LiteralPath $m)) { return '' }
@@ -108,6 +123,18 @@ if ([int]$m.min_updater -gt $UpdaterVersion) { Fail ("release {0} needs a newer 
 Say ("Signed release manifest OK: {0}" -f $m.release) 'Green'
 
 # ---- 2. compare ----
+# Never offer a release that is not newer than the running UI build (the package roots differ
+# between any two builds, so "differs from the manifest" alone would offer a downgrade).
+if ($InstalledBuild) {
+  $cmp = Compare-UiBuild $InstalledBuild ([string]$m.release)
+  if ($cmp -eq 'newer' -or $cmp -eq 'equal') {
+    $info = @{ release = [string]$m.release; notes = [string]$m.notes; packages = @(); updater = $UpdaterVersion; status = 'current'; installed = $InstalledBuild }
+    Say ("Installed build {0} is {1} than the latest release {2}: nothing to update." -f $InstalledBuild, $(if ($cmp -eq 'equal') { 'the same as' } else { 'newer' }), $m.release) 'Green'
+    if ($CheckOnly) { Result $info 0 }
+    if ($Yes) { Start-Sleep -Seconds 5; exit 0 }
+    Write-Host 'Press Enter to close.'; [void](Read-Host); exit 0
+  }
+}
 $todo = @()
 foreach ($p in $m.packages) {
   if (-not $Kinds.ContainsKey([string]$p.name)) { Fail ("manifest lists an unknown package {0}" -f $p.name) 4 }
