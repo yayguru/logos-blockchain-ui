@@ -21,6 +21,7 @@ class QNetworkAccessManager;
 #include "BlockModel.h"
 #include "ClaimLedger.h"
 #include "ClaimsModel.h"
+#include "LezDepositIndex.h"
 
 class LogosAPI;
 class LogosAPIClient;
@@ -177,7 +178,28 @@ private:
     qint64 m_lezFormatOkUntilMs = 0;
     qint64 m_lezFormatBadUntilMs = 0;
     QString m_lezFormatWhy;
-    bool lezDepositFormatConfirmed(QString* why);
+    // 1 confirmed, 0 not (why), -1 still reading deposits from the chain (why = progress).
+    int lezDepositFormatState(QString* why);
+    // windows.6: LEZ 0.4 bridge deposits on final L1 blocks, account id ->
+    // key commitment, so a deposit can credit any account that was credited
+    // through the bridge before, without its public key. Filled in the
+    // background, one asynchronous get_blocks slice at a time; kept in the
+    // app settings per channel.
+    lezkeys::DepositIndex m_lezIndex;
+    QString m_lezIndexChannel;   // channel the index belongs to
+    bool m_lezIndexLoaded = false;
+    bool m_lezIndexBusy = false; // a get_blocks slice is in flight
+    QString m_lezIndexError;     // last read error ("" = fine)
+    qint64 m_lezIndexWantedUntilMs = 0; // keep following the LIB until then
+    quint64 m_lezIndexLib = 0;
+    void lezIndexEnsureLoaded();
+    void lezIndexSave();
+    void lezIndexKick();
+    void lezIndexStep();
+    [[nodiscard]] quint64 lezIndexFloor(quint64 lib) const;
+    [[nodiscard]] QString lezIndexProgressText() const;
+    // getAccount on the LEZ RPC: 1 the account exists, 0 it does not (null), -1 error.
+    int lezAccountExists(const QString& accountBase58, QString* error);
     // Account id (base58) of an x-only key on the LEZ the RPC runs.
     QString lezAccountIdText(const std::array<uint8_t, 32>& xonly) const;
     [[nodiscard]] QString lezRpcUrl() const;

@@ -38,6 +38,48 @@ int main() {
     check(hex(m.data() + 3, 32) == "7f68930b0ab3c582fc3e217e6c247d83258e0a08ca464f2bb20088efd1e30dbe", "metadata carries the commitment, not the key");
     check(depositMetadata(pk).size() == 34, "rc form stays 34 bytes (not used)");
 
+
+    // ---- windows.6: crediting a third-party account from a commitment seen on L1 ----
+    // Roundtrip: a pk's commitment gives the same account id as the pk itself.
+    check(accountIdFromCommitment(keyCommitment(pk)) == accountIdV04(pk), "commitment -> account id == pk -> account id");
+    // Metadata from the commitment alone equals metadata from the key.
+    check(depositMetadataFromCommitment(keyCommitment(pk)) == depositMetadataV04(pk), "metadata from commitment == metadata from pk");
+    // Parse back what a 35-byte deposit on L1 carries.
+    {
+        Bytes32 c{};
+        check(commitmentFromDepositMetadata(m.data(), m.size(), &c) && c == keyCommitment(pk), "35-byte metadata -> commitment");
+        const auto rc = depositMetadata(pk);
+        Bytes32 c2{};
+        check(!commitmentFromDepositMetadata(rc.data(), rc.size(), &c2), "34-byte rc form is not read as a commitment");
+        auto bad = m; bad[2] = 1;
+        check(!commitmentFromDepositMetadata(bad.data(), bad.size(), &c2), "other key type tag is not read as a commitment");
+        const Bytes32 id03 = accountIdFromPublicKey(pk);
+        check(!commitmentFromDepositMetadata(id03.data(), id03.size(), &c2), "0.3 bare account id is not read as a commitment");
+    }
+    // Resolve: the account id derived from the on-chain commitment matches exactly -> metadata.
+    {
+        std::array<uint8_t, 35> out{};
+        const Bytes32 target = accountIdFromCommitment(chainCommitment);
+        check(depositMetadataForAccount(target, chainCommitment, &out)
+              && out == depositMetadataFromCommitment(chainCommitment)
+              && hex(out.data(), 3) == "010000", "matching id -> 35-byte metadata 01 00 00 || commitment");
+        // Mismatch: another account's commitment is rejected and out is untouched.
+        std::array<uint8_t, 35> untouched{}; untouched.fill(0xAA);
+        check(!depositMetadataForAccount(accountIdV04(pk), chainCommitment, &untouched) && untouched[0] == 0xAA,
+              "commitment of a different account is rejected");
+        // One flipped bit in the commitment no longer matches.
+        Bytes32 flipped = chainCommitment; flipped[31] ^= 1;
+        check(!depositMetadataForAccount(target, flipped, &out), "flipped commitment is rejected");
+        // The 0.3-style id of a key is not its 0.4 account: never matched.
+        check(!depositMetadataForAccount(accountIdFromPublicKey(pk), keyCommitment(pk), &out), "0.3 id never matches a 0.4 commitment");
+    }
+    // A third-party 0.4 deposit found on L1 by the laptop node (slot 4710397, 2026-12-03):
+    // its commitment derives a funded LEZ account that is not ours.
+    {
+        const Bytes32 c = fromHex("c3b6b9fdc006ef7f069b42b876fdea0dd30acfbc5d004097bf8606bc05c25392");
+        check(b58(accountIdFromCommitment(c)) == "7tMze4k9NfRgHEqoUhDrPKX8p2Lw7HYhZPYCZuCwQXTo", "L1 commitment -> third-party account id");
+    }
+
     // secp256k1: secret 1 -> x of G.
     Bytes32 one{}; one[31] = 1;
     check(hex(xOnlyPublicKey(one).data(), 32) == "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798", "secret 1 -> G.x");

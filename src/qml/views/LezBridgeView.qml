@@ -14,7 +14,12 @@ import "../WalletTools.js" as WalletTools
 // On L1 this is a ChannelDeposit into the LEZ channel (0101…01 on the testnet).
 // LEZ 0.4 (final) metadata names the recipient by a key commitment: borsh
 // DepositMetadata = 01 00 00 || SHA256("/LEE/v0.3/KeyCommitment/Schnorr/" || pk)
-// (35 bytes), and the LEZ account id is derived from that commitment. It is
+// (35 bytes), and the LEZ account id is derived from that commitment. The
+// recipient can be a public key (64 hex), our own LEZ account, or (windows.6)
+// anyone else's LEZ account id: the backend then takes the commitment from an
+// earlier bridge deposit to exactly that account on L1, read from final blocks
+// in the background (answer { pending } while it reads; asked again here). An
+// account never credited through the bridge still needs its public key. It is
 // built and checked by the backend (lezDepositRecipient), which refuses to build
 // a deposit unless recent deposits on the chain confirm that format. The older
 // forms (bare account id of 0.3, pk form of the 0.4 release candidates) are
@@ -170,12 +175,15 @@ ColumnLayout {
         property string fromKey: ""
         property string fromLabel: ""
         property string recipient: ""      // LEZ account id (base58), for the tracker
-        property string recipientHex: ""   // LEZ public key (hex)
-        property string metadataBase58: "" // 0x01 0x00 || pk
+        property string recipientHex: ""   // LEZ public key (hex); "" when found from an L1 deposit
+        property string recipientSource: "" // public_key | own_account | l1_deposit | account_id_v03
+        property string metadataBase58: "" // 01 00 00 || key commitment
         // Live check of the recipient field (async, through the backend).
         property string checkedText: ""
         property var checked: null         // { public_key, account_id, metadata_base58, lez_version } or null
         property string checkError: ""
+        // The backend is still reading L1 deposits for this recipient: shown, asked again.
+        property string checkPending: ""
         // LEZ network behind the RPC (windows.15): { rpc_url, default_rpc_url, lez_version, rpc_channel_id }.
         property var net: null
         property string netError: ""
@@ -202,6 +210,8 @@ ColumnLayout {
             checkedText = t
             checked = null
             checkError = ""
+            checkPending = ""
+            recipientRecheck.stop()
             if (!t.length) return
             if (!root.chain || !root.chain.lezRecipientAvailable) {
                 checkError = qsTr("This backend cannot build LEZ 0.4 deposits.")
@@ -209,8 +219,12 @@ ColumnLayout {
             }
             root.chain.lezRecipient(t, function(ok, v) {
                 if (t !== recipientField.text.trim()) return
-                if (ok) { checked = v; checkError = "" }
-                else { checked = null; checkError = String(v) }
+                if (ok && v && v.pending === true) {
+                    checked = null; checkError = ""
+                    checkPending = String(v.message || qsTr("Searching the chain for this account…"))
+                    recipientRecheck.restart()
+                } else if (ok) { checked = v; checkError = ""; checkPending = "" }
+                else { checked = null; checkError = String(v); checkPending = "" }
             })
         }
         property string channelId: ""
@@ -248,6 +262,8 @@ ColumnLayout {
                 return qsTr("Enter the LEZ recipient.")
             if (checkError.length)
                 return checkError
+            if (checkPending.length)
+                return checkPending
             if (!checked || checkedText !== recipientField.text.trim())
                 return qsTr("Checking the recipient…")
             if (!/^(0x)?[0-9a-fA-F]{64}$/.test(channel()))
@@ -274,7 +290,8 @@ ColumnLayout {
             fromKey = String(fromCombo.currentValue || "")
             fromLabel = fromCombo.currentText
             recipient = String(checked.account_id)
-            recipientHex = String(checked.public_key)
+            recipientHex = String(checked.public_key || "")
+            recipientSource = String(checked.source || "")
             metadataBase58 = String(checked.metadata_base58)
             channelId = channel().replace(/^0x/i, "").toLowerCase()
             var pa = Units.parseAmount(amountField.text)
@@ -432,29 +449,43 @@ ColumnLayout {
                 }
             }
 
-            FieldLabel { text: d.v04 ? qsTr("LEZ recipient: public key (64 hex), or your own LEZ account")
+            FieldLabel { text: d.v04 ? qsTr("LEZ recipient: account id (base58) or public key (64 hex)")
                                      : qsTr("LEZ recipient account (base58) or public key (64 hex)") }
             LogosTextField {
                 id: recipientField
                 objectName: "lezRecipientField"
                 Layout.fillWidth: true
-                placeholderText: d.v04 ? qsTr("pk from: wallet account get --keys -a Public/<account id>")
+                placeholderText: d.v04 ? qsTr("Account id (e.g. 7HFTG…, 44 characters), or the pk from: wallet account get --keys -a Public/<account id>")
                                        : qsTr("e.g. 7JSTY… (44 characters)")
                 enabled: d.phase === 0 || d.phase === 4
-                Accessible.name: qsTr("LEZ recipient public key")
+                Accessible.name: qsTr("LEZ recipient account id or public key")
                 onTextChanged: recipientCheck.restart()
             }
             Timer { id: recipientCheck; interval: 300; onTriggered: d.checkRecipient() }
+            // While the backend reads L1 deposits, ask again every few seconds.
+            Timer {
+                id: recipientRecheck
+                interval: 4000
+                onTriggered: { if (d.checkPending.length) { d.checkedText = "\u0000"; d.checkRecipient() } }
+            }
             LogosText {
                 objectName: "lezRecipientCheck"
                 Layout.fillWidth: true
                 visible: recipientField.text.trim().length > 0
                 readonly property string err: d.checkError
+                readonly property string src: d.checked ? String(d.checked.source || "") : ""
                 text: err.length ? err
-                                 : (d.checked ? (String(d.checked.public_key).length
-                                                 ? qsTr("LEZ account %1 (public key %2…), LEZ %3 metadata").arg(String(d.checked.account_id)).arg(String(d.checked.public_key).slice(0, 16)).arg(String(d.checked.lez_version))
-                                                 : qsTr("LEZ account %1, LEZ %2 metadata").arg(String(d.checked.account_id)).arg(String(d.checked.lez_version)))
-                                              : qsTr("Checking…"))
+                      : d.checkPending.length ? d.checkPending
+                      : !d.checked ? qsTr("Checking…")
+                      : src === "l1_deposit"
+                        ? qsTr("LEZ account %1: found an earlier bridge deposit to exactly this account on L1 (slot %2), so the deposit reuses its key commitment. No public key needed.")
+                              .arg(String(d.checked.account_id)).arg(String(d.checked.found_slot))
+                      : src === "own_account"
+                        ? qsTr("Your own LEZ account %1.").arg(String(d.checked.account_id))
+                      : String(d.checked.public_key || "").length
+                        ? (d.v04 ? qsTr("This key's LEZ account is %1. Check it is the address you were given.").arg(String(d.checked.account_id))
+                                 : qsTr("LEZ account %1 (public key %2…), LEZ %3 metadata").arg(String(d.checked.account_id)).arg(String(d.checked.public_key).slice(0, 16)).arg(String(d.checked.lez_version)))
+                        : qsTr("LEZ account %1, LEZ %2 metadata").arg(String(d.checked.account_id)).arg(String(d.checked.lez_version))
                 color: err.length ? Theme.palette.error : Theme.palette.textSecondary
                 font.pixelSize: Theme.typography.secondaryText
                 wrapMode: Text.WrapAnywhere
@@ -549,7 +580,8 @@ ColumnLayout {
                     LogosText {
                         Layout.fillWidth: true
                         text: d.toLez ? (d.recipientHex.length ? qsTr("To LEZ account: %1 (public key %2)").arg(d.recipient).arg(d.recipientHex)
-                                                               : qsTr("To LEZ account: %1").arg(d.recipient))
+                                         : d.recipientSource === "l1_deposit" ? qsTr("To LEZ account: %1 (key commitment from an earlier bridge deposit to this account)").arg(d.recipient)
+                                         : qsTr("To LEZ account: %1").arg(d.recipient))
                                      : qsTr("To channel %1 (not the LEZ bridge; metadata %2)").arg(d.channelId).arg(d.metadataBase58)
                         wrapMode: Text.WrapAnywhere
                         Accessible.name: text

@@ -209,7 +209,10 @@ So LEZ Bridge asks the LEZ RPC which version it runs before it builds a deposit,
 If it cannot tell, it builds no deposit. For 0.4 it also reads the recent final L1 blocks, takes the LEZ recipients of deposits in the 35-byte form,
 and only builds your deposit if at least one of them is credited on LEZ (your node must be synced; otherwise the page says why and builds nothing).
 Your built-in LEZ account works with both versions; its id is now the 0.4 id. A `lez_account.json` made by an older build is still accepted (same key).
-On 0.4, someone else's account has to be entered as its public key: `wallet account get --keys -a Public/<account id>` prints it as `pk`.
+**Sending to someone else's LEZ account on 0.4 (UI windows.6+).** Paste their **account id** or their **public key**:
+* **Public key** (64 hex, the `pk` of `wallet account get --keys -a Public/<account id>`): always works. The page shows the account id that key gives; check it is the address you were given.
+* **Account id** (base58, ~44 characters): the id is a hash, so the key commitment a deposit needs cannot be computed from it. But every earlier bridge deposit to that account carries the commitment on L1. The page reads the LEZ bridge deposits of final L1 blocks in the background (small slices through your node, kept between runs; back to the start of the LEZ 0.4 channel, about 2.5 days of slots on 2026-12-03, first run a few minutes), finds a deposit whose commitment gives **exactly** that id, and reuses it. While it reads, it says so and checks again by itself.
+* If the account exists on LEZ but no bridge deposit to it is on L1 (it was funded inside LEZ), or it has **never been credited** at all, the page says so and asks for the public key. It never falls back to the old 0.3 form, which would lock the tokens.
 The **LEZ RPC** field can point the page at another sequencer: https anywhere, or plain http to `localhost` / `127.0.0.1` only. Leave it empty for the public testnet.
 
 **One deposit at a time.** A second deposit started while the first is still in the node's mempool can pick the same funding note and is dropped as a double spend.

@@ -4358,118 +4358,297 @@ QVariantMap BlockchainBackend::lezAccount()
     return result::toVariantMap(LogosResult{true, out, QVariant()});
 }
 
+// ---- windows.6: LEZ 0.4 bridge deposit index (any credited account) ----
+namespace {
+// Slots per get_blocks slice: ~150 blocks, a few seconds for the node, so one
+// slice never holds the module for long, and the UI never waits on it.
+constexpr quint64 kLezIndexChunk = 3000;
+// The public testnet's LEZ 0.4 channel (04…04) got its first 35-byte deposit
+// at slot 4520353 (a laptop node read 4293265–4713264 on 2026-12-03; older
+// deposits on it are 32/34-byte forms). Slices on that channel stop here, with
+// a margin; on any other channel, kLezIndexMaxBackSlots below the LIB.
+constexpr quint64 kLezIndexFloorSlot = 4450000;
+const char kLezTestnetChannel[] = "0404040404040404040404040404040404040404040404040404040404040404";
+constexpr quint64 kLezIndexMaxBackSlots = 1500000; // ~17 days at one slot a second
+// How long the index keeps following the LIB after the bridge last asked.
+constexpr qint64 kLezIndexFollowMs = 3 * 60 * 1000;
+
+QString lezIndexFilePath()
+{
+    QString dirPath = userDirStateDir();
+    if (dirPath.isEmpty()) {
+        QString base = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+        if (base.isEmpty())
+            base = QDir::tempPath();
+        dirPath = base + QStringLiteral("/Logos/BlockchainUI");
+    }
+    QDir dir(dirPath);
+    if (!dir.exists() && !dir.mkpath(QStringLiteral(".")))
+        return {};
+    return dir.filePath(QStringLiteral("lez-deposit-index.txt"));
+}
+
+QString b58Text(const lezkeys::Bytes32& b)
+{
+    return QString::fromStdString(lezkeys::base58(b.data(), b.size()));
+}
+} // namespace
+
+quint64 BlockchainBackend::lezIndexFloor(quint64 lib) const
+{
+    const quint64 byAge = lib > kLezIndexMaxBackSlots ? lib - kLezIndexMaxBackSlots : 0;
+    if (m_lezIndexChannel == QLatin1String(kLezTestnetChannel) && lib > kLezIndexFloorSlot)
+        return std::max(kLezIndexFloorSlot, byAge);
+    return byAge;
+}
+
+void BlockchainBackend::lezIndexEnsureLoaded()
+{
+    const QString channel = m_lezRpcChannelId.toLower();
+    if (channel.size() != 64)
+        return;
+    if (m_lezIndexLoaded && m_lezIndexChannel == channel)
+        return;
+    m_lezIndex.clear();
+    m_lezIndexChannel = channel;
+    m_lezIndexLoaded = true;
+    m_lezIndexError.clear();
+    QFile f(lezIndexFilePath());
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text))
+        return;
+    const QByteArray all = f.readAll();
+    f.close();
+    const int nl = all.indexOf('\n');
+    if (nl < 0 || all.left(nl).trimmed() != QByteArray("channel ") + channel.toLatin1())
+        return; // another network: start over
+    if (!m_lezIndex.deserialize(all.mid(nl + 1).toStdString()))
+        m_lezIndex.clear();
+}
+
+void BlockchainBackend::lezIndexSave()
+{
+    if (m_lezIndexChannel.size() != 64)
+        return;
+    const QString path = lezIndexFilePath();
+    if (path.isEmpty())
+        return;
+    QSaveFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Text))
+        return;
+    f.write(QByteArray("channel ") + m_lezIndexChannel.toLatin1() + '\n');
+    f.write(QByteArray::fromStdString(m_lezIndex.serialize()));
+    f.commit();
+}
+
+void BlockchainBackend::lezIndexKick()
+{
+    lezIndexEnsureLoaded();
+    m_lezIndexWantedUntilMs = QDateTime::currentMSecsSinceEpoch() + kLezIndexFollowMs;
+    if (m_lezIndexBusy)
+        return;
+    QPointer<BlockchainBackend> self(this);
+    QTimer::singleShot(0, this, [self]() { if (self) self->lezIndexStep(); });
+}
+
+// One slice of final blocks, asynchronously; the reply schedules the next.
+void BlockchainBackend::lezIndexStep()
+{
+    if (m_lezIndexBusy || !m_blockchainClient || status() != Running || m_lezIndexChannel.size() != 64)
+        return;
+    QPointer<BlockchainBackend> self(this);
+    const quint64 lib = std::max(m_libSlot, m_lezIndexLib);
+    if (lib == 0) {
+        m_lezIndexBusy = true;
+        m_blockchainClient->invokeRemoteMethodAsync(
+            BLOCKCHAIN_MODULE_NAME, QStringLiteral("get_cryptarchia_info"), QVariantList{},
+            [self](QVariant reply) {
+                if (!self)
+                    return;
+                self->m_lezIndexBusy = false;
+                const LogosResult info = result::toLogosResult(reply);
+                if (!info.success)
+                    return;
+                QJsonObject o = QJsonDocument::fromJson(info.value.toString().toUtf8()).object();
+                if (o.contains(QStringLiteral("cryptarchia_info")))
+                    o = o.value(QStringLiteral("cryptarchia_info")).toObject();
+                const quint64 l = jsonUint(o.value(QStringLiteral("lib_slot")));
+                if (l == 0)
+                    return;
+                self->m_lezIndexLib = l;
+                QTimer::singleShot(0, self.data(), [self]() { if (self) self->lezIndexStep(); });
+            },
+            Timeout(10000));
+        return;
+    }
+    // A restarted network: the LIB is far behind what was read.
+    if (m_lezIndex.hasRange() && m_lezIndex.to() > lib + 100000) {
+        m_lezIndex.clear();
+        lezIndexSave();
+    }
+    const bool forward = QDateTime::currentMSecsSinceEpoch() < m_lezIndexWantedUntilMs;
+    quint64 from = 0, to = 0;
+    if (!m_lezIndex.nextRange(lib, lezIndexFloor(lib), kLezIndexChunk, forward, &from, &to))
+        return;
+    m_lezIndexBusy = true;
+    const QString channel = m_lezIndexChannel;
+    m_blockchainClient->invokeRemoteMethodAsync(
+        BLOCKCHAIN_MODULE_NAME, QStringLiteral("get_blocks"),
+        QVariantList{ QVariant::fromValue<qulonglong>(from), QVariant::fromValue<qulonglong>(to) },
+        [self, from, to, channel](QVariant reply) {
+            if (!self)
+                return;
+            self->m_lezIndexBusy = false;
+            if (channel != self->m_lezIndexChannel)
+                return; // the network changed while this was in flight
+            const auto retryLater = [self](const QString& why) {
+                self->m_lezIndexError = why;
+                QTimer::singleShot(20000, self.data(), [self]() { if (self) self->lezIndexStep(); });
+            };
+            const LogosResult r = result::toLogosResult(reply);
+            if (!r.success) {
+                retryLater(QStringLiteral("Could not read blocks from the node: %1").arg(r.error.toString()));
+                return;
+            }
+            const QJsonDocument doc = QJsonDocument::fromJson(r.value.toString().toUtf8());
+            if (!doc.isArray()) {
+                retryLater(QStringLiteral("The node answered blocks in an unexpected shape."));
+                return;
+            }
+            for (const QJsonValue& bv : doc.array()) {
+                const QJsonObject block = bv.toObject();
+                const quint64 slot = jsonUint(block.value(QStringLiteral("header")).toObject().value(QStringLiteral("slot")));
+                const QJsonArray txs = block.value(QStringLiteral("transactions")).toArray();
+                for (const QJsonValue& tv : txs) {
+                    const QJsonArray ops = tv.toObject().value(QStringLiteral("mantle_tx")).toObject()
+                                               .value(QStringLiteral("ops")).toArray();
+                    for (const QJsonValue& ov : ops) {
+                        const QJsonObject op = ov.toObject();
+                        if (op.value(QStringLiteral("opcode")).toInt(-1) != 18)
+                            continue;
+                        const QJsonObject payload = op.value(QStringLiteral("payload")).toObject();
+                        if (payload.value(QStringLiteral("channel_id")).toString().toLower() != channel)
+                            continue;
+                        const QJsonArray md = payload.value(QStringLiteral("metadata")).toArray();
+                        if (md.size() > 4096)
+                            continue;
+                        std::vector<uint8_t> bytes;
+                        bytes.reserve(md.size());
+                        bool okBytes = true;
+                        for (const QJsonValue& x : md) {
+                            const int v = x.toInt(-1);
+                            if (v < 0 || v > 255) { okBytes = false; break; }
+                            bytes.push_back(static_cast<uint8_t>(v));
+                        }
+                        if (okBytes)
+                            self->m_lezIndex.addDeposit(slot ? slot : to, bytes.data(), bytes.size());
+                    }
+                }
+            }
+            self->m_lezIndex.markScanned(from, to);
+            self->m_lezIndexError.clear();
+            self->lezIndexSave();
+            QTimer::singleShot(150, self.data(), [self]() { if (self) self->lezIndexStep(); });
+        },
+        Timeout(120000));
+}
+
+QString BlockchainBackend::lezIndexProgressText() const
+{
+    if (!m_lezIndex.hasRange())
+        return QStringLiteral("no blocks read yet");
+    const quint64 lib = std::max(m_libSlot, m_lezIndexLib);
+    const quint64 floor = lezIndexFloor(lib ? lib : m_lezIndex.to());
+    const quint64 total = (m_lezIndex.to() > floor) ? m_lezIndex.to() - floor + 1 : 1;
+    const quint64 done = m_lezIndex.to() - std::max(m_lezIndex.from(), floor) + 1;
+    const int pct = int(std::min<quint64>(100, done * 100 / total));
+    return QStringLiteral("L1 slots %1–%2 read (%3%), %4 bridged accounts known")
+        .arg(m_lezIndex.from()).arg(m_lezIndex.to()).arg(pct).arg(m_lezIndex.size());
+}
+
+int BlockchainBackend::lezAccountExists(const QString& accountBase58, QString* error)
+{
+    QJsonObject o; QString err;
+    if (!lezRpc(QStringLiteral("getAccount"), QJsonArray{ accountBase58 }, &o, nullptr, &err)) {
+        *error = err;
+        return -1;
+    }
+    if (o.contains(QStringLiteral("error"))) {
+        *error = QStringLiteral("LEZ RPC: ")
+                 + QString::fromUtf8(QJsonDocument(o.value(QStringLiteral("error")).toObject()).toJson(QJsonDocument::Compact));
+        return -1;
+    }
+    const QJsonValue v = o.value(QStringLiteral("result"));
+    if (v.isNull() || v.isUndefined())
+        return 0;
+    return v.isObject() ? 1 : -1;
+}
+
 // windows.5: is the 35-byte LEZ 0.4 deposit format (01 00 00 || key commitment)
-// the one the live LEZ credits? Reads the deposits (op 18) of the LEZ channel in
-// final blocks near the node's LIB, takes the recipients of the deposits that
-// use that form, derives their LEZ account ids and asks the LEZ RPC whether any
-// of them holds a balance. Only then is a deposit built. Reads only.
-bool BlockchainBackend::lezDepositFormatConfirmed(QString* why)
+// the one the live LEZ credits? Takes the newest recipients of deposits in that
+// form on the LEZ channel (from the deposit index, read from final blocks in the
+// background since windows.6) and asks the LEZ RPC whether any of them holds a
+// balance. Only then is a deposit built. Reads only; never waits on the node.
+int BlockchainBackend::lezDepositFormatState(QString* why)
 {
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     if (m_lezFormatOkUntilMs > now)
-        return true;
+        return 1;
     if (m_lezFormatBadUntilMs > now) {
         *why = m_lezFormatWhy;
-        return false;
+        return 0;
     }
     const auto bad = [&](const QString& reason) {
         m_lezFormatWhy = reason;
         m_lezFormatBadUntilMs = QDateTime::currentMSecsSinceEpoch() + 60 * 1000;
         *why = reason;
-        return false;
+        return 0;
     };
     if (!m_blockchainClient)
         return bad(QStringLiteral("The node module is not connected."));
-    const QString channel = m_lezRpcChannelId.toLower();
-    if (channel.size() != 64)
+    if (m_lezRpcChannelId.size() != 64)
         return bad(QStringLiteral("The LEZ channel is not known yet."));
-
-    // LIB from the node (m_libSlot may not have arrived yet).
-    quint64 lib = m_libSlot;
-    {
-        const LogosResult info = result::toLogosResult(m_blockchainClient->invokeRemoteMethod(
-            BLOCKCHAIN_MODULE_NAME, QStringLiteral("get_cryptarchia_info")));
-        if (info.success) {
-            QJsonObject o = QJsonDocument::fromJson(info.value.toString().toUtf8()).object();
-            if (o.contains(QStringLiteral("cryptarchia_info")))
-                o = o.value(QStringLiteral("cryptarchia_info")).toObject();
-            const quint64 l = jsonUint(o.value(QStringLiteral("lib_slot")));
-            if (l > 0)
-                lib = l;
+    lezIndexKick();
+    const std::vector<lezkeys::DepositIndex::Entry> recent = m_lezIndex.newest(6);
+    if (recent.empty()) {
+        const quint64 read = m_lezIndex.hasRange() ? m_lezIndex.to() - m_lezIndex.from() + 1 : 0;
+        if (status() != Running) {
+            *why = QStringLiteral("Start the node: the deposit format is checked against recent deposits it reads from the chain.");
+            return 0;
         }
-    }
-    if (lib < 6000)
-        return bad(QStringLiteral("The node has not synced far enough to read recent deposits."));
-
-    // Recipients (key commitments) of 35-byte deposits, and how many other forms.
-    QStringList commitments; // hex, distinct, newest windows first
-    int n35 = 0, n34 = 0, nOther = 0;
-    constexpr quint64 kWindow = 6000;
-    for (int w = 0; w < 4 && commitments.size() < 6; ++w) {
-        const quint64 to = lib - quint64(w) * kWindow;
-        if (to <= kWindow)
-            break;
-        const quint64 from = to - kWindow + 1;
-        const LogosResult r = result::toLogosResult(m_blockchainClient->invokeRemoteMethod(
-            BLOCKCHAIN_MODULE_NAME, QStringLiteral("get_blocks"),
-            QVariant::fromValue<qulonglong>(from), QVariant::fromValue<qulonglong>(to)));
-        if (!r.success)
-            return bad(QStringLiteral("Could not read blocks from the node: %1").arg(r.error.toString()));
-        const QJsonDocument doc = QJsonDocument::fromJson(r.value.toString().toUtf8());
-        if (!doc.isArray())
-            return bad(QStringLiteral("The node answered blocks in an unexpected shape."));
-        for (const QJsonValue& bv : doc.array()) {
-            const QJsonArray txs = bv.toObject().value(QStringLiteral("transactions")).toArray();
-            for (const QJsonValue& tv : txs) {
-                const QJsonArray ops = tv.toObject().value(QStringLiteral("mantle_tx")).toObject()
-                                           .value(QStringLiteral("ops")).toArray();
-                for (const QJsonValue& ov : ops) {
-                    const QJsonObject op = ov.toObject();
-                    if (op.value(QStringLiteral("opcode")).toInt(-1) != 18)
-                        continue;
-                    const QJsonObject payload = op.value(QStringLiteral("payload")).toObject();
-                    if (payload.value(QStringLiteral("channel_id")).toString().toLower() != channel)
-                        continue;
-                    const QJsonArray md = payload.value(QStringLiteral("metadata")).toArray();
-                    if (md.size() == 35 && md.at(0).toInt(-1) == 1 && md.at(1).toInt(-1) == 0 && md.at(2).toInt(-1) == 0) {
-                        ++n35;
-                        QByteArray c;
-                        for (int i = 3; i < 35; ++i)
-                            c.append(char(md.at(i).toInt()));
-                        const QString h = QString::fromLatin1(c.toHex());
-                        if (!commitments.contains(h) && commitments.size() < 6)
-                            commitments << h;
-                    } else if (md.size() == 34) {
-                        ++n34;
-                    } else {
-                        ++nOther;
-                    }
-                }
-            }
+        if (read < 24000 && !m_lezIndex.backComplete(lezIndexFloor(std::max(m_libSlot, m_lezIndexLib)))) {
+            *why = QStringLiteral("Reading recent bridge deposits from the chain to confirm the deposit format (%1)…")
+                       .arg(lezIndexProgressText());
+            return -1;
         }
+        return bad(QStringLiteral("No 35-byte deposits found on the LEZ channel in L1 slots %1–%2 (%3 in other forms).")
+                       .arg(m_lezIndex.from()).arg(m_lezIndex.to()).arg(m_lezIndex.otherForms()));
     }
-    if (commitments.isEmpty())
-        return bad(QStringLiteral("No 35-byte deposits found on the LEZ channel in the last final blocks (%1 older-form, %2 other).")
-                       .arg(n34).arg(nOther));
-    // Is any of them credited on LEZ?
-    for (const QString& h : commitments) {
-        const QByteArray cb = QByteArray::fromHex(h.toLatin1());
-        lezkeys::Bytes32 c{};
-        std::memcpy(c.data(), cb.constData(), 32);
-        const lezkeys::Bytes32 id = lezkeys::accountIdFromCommitment(c);
-        const QVariantMap bal = lezGetAccountBalance(QString::fromStdString(lezkeys::base58(id.data(), id.size())));
+    for (const auto& e : recent) {
+        const QVariantMap bal = lezGetAccountBalance(b58Text(e.accountId));
         if (!bal.value(QStringLiteral("success")).toBool())
             return bad(QStringLiteral("The LEZ RPC could not be read: %1").arg(bal.value(QStringLiteral("error")).toString()));
         const QString v = bal.value(QStringLiteral("value")).toString().trimmed();
         if (!v.isEmpty() && QRegularExpression(QStringLiteral("^[0-9]+$")).match(v).hasMatch()
             && v.contains(QRegularExpression(QStringLiteral("[1-9]")))) {
             m_lezFormatOkUntilMs = QDateTime::currentMSecsSinceEpoch() + 30 * 60 * 1000;
-            return true;
+            return 1;
         }
     }
-    return bad(QStringLiteral("%1 recent deposits use the 35-byte form but none of their recipients is credited on LEZ yet.").arg(n35));
+    return bad(QStringLiteral("%1 deposits use the 35-byte form but none of their %2 newest recipients is credited on LEZ yet.")
+                   .arg(m_lezIndex.v04Deposits()).arg(recent.size()));
 }
 
+// windows.15 / windows.6. The recipient may be
+//   - a LEZ public key (64 hex): metadata from its commitment; the account id
+//     it derives is answered so the sender can compare it with the address
+//     they were given;
+//   - this node's own LEZ account id: mapped to its stored key;
+//   - (0.4) anyone else's account id (base58, 32 bytes): the commitment is
+//     taken from an earlier 0.4 bridge deposit to that exact account found on
+//     L1, verified to derive the very same id. Without one, the answer says
+//     whether the account exists on LEZ and asks for its public key.
+// The 0.3 bare-id form is only ever built when the RPC itself runs 0.3.
+// An answer { pending: true, message } means "still reading the chain, ask again".
 QVariantMap BlockchainBackend::lezDepositRecipient(QString recipient)
 {
     const QVariantMap net = lezNetwork();
@@ -4483,14 +4662,28 @@ QVariantMap BlockchainBackend::lezDepositRecipient(QString recipient)
     QByteArray idBytes; // 0.3 accepts a bare account id
     static const QRegularExpression hex64(QStringLiteral("^(0x)?[0-9a-fA-F]{64}$"));
     static const QRegularExpression b58(QStringLiteral("^[1-9A-HJ-NP-Za-km-z]{32,44}$"));
+    QVariantMap out;
+    out.insert(QStringLiteral("lez_version"), netv.value(QStringLiteral("lez_version")));
+    out.insert(QStringLiteral("rpc_url"), netv.value(QStringLiteral("rpc_url")));
+    out.insert(QStringLiteral("rpc_channel_id"), netv.value(QStringLiteral("rpc_channel_id")));
+    const auto pending = [&](const QString& message) {
+        QVariantMap p = out;
+        p.insert(QStringLiteral("pending"), true);
+        p.insert(QStringLiteral("message"), message);
+        return result::toVariantMap(LogosResult{true, p, QVariant()});
+    };
+    const auto formatPaused = [&](const QString& why) {
+        return result::toVariantMap(result::err(QStringLiteral(
+            "Deposits to LEZ 0.4 are paused: the deposit format could not be confirmed against recent deposits on the chain, "
+            "so nothing is built (a wrong format would lock the tokens in the channel). %1").arg(why)));
+    };
     QByteArray pkBytes;
+    QString source = QStringLiteral("public_key");
     if (hex64.match(text).hasMatch()) {
         if (text.startsWith(QLatin1String("0x"), Qt::CaseInsensitive))
             text = text.mid(2);
         pkBytes = QByteArray::fromHex(text.toLatin1());
     } else if (b58.match(text).hasMatch()) {
-        // An account id is a hash of the key; LEZ 0.4 needs the key itself.
-        // Our own account is the one id we can map back.
         const QVariantMap own = lezAccount();
         const QVariantMap v = own.value(QStringLiteral("value")).toMap();
         bool ok = false;
@@ -4498,28 +4691,82 @@ QVariantMap BlockchainBackend::lezDepositRecipient(QString recipient)
         if (v.value(QStringLiteral("exists")).toBool()
             && (v.value(QStringLiteral("account_id")).toString() == text
                 || v.value(QStringLiteral("account_id_v03")).toString() == text
-                || v.value(QStringLiteral("account_id_v04")).toString() == text))
+                || v.value(QStringLiteral("account_id_v04")).toString() == text)) {
             pkBytes = QByteArray::fromHex(v.value(QStringLiteral("public_key")).toString().toLatin1());
-        else if (!v04 && ok && decoded.size() == 32)
-            idBytes = decoded;
-        else if (!v04)
-            return result::toVariantMap(result::err(QStringLiteral("A LEZ account id decodes to 32 bytes.")));
-        else
+            source = QStringLiteral("own_account");
+        } else if (!ok || decoded.size() != 32) {
             return result::toVariantMap(result::err(QStringLiteral(
-                "LEZ 0.4 deposits name the recipient by public key, not account id. "
-                "Paste the account's public key (64 hex): the LEZ wallet shows it with "
-                "wallet account get --keys -a Public/<account id>")));
+                "That is not a LEZ account id: an account id is 32 bytes in base58 (about 44 characters), this one decodes to %1 bytes.")
+                .arg(ok ? decoded.size() : 0)));
+        } else if (!v04) {
+            idBytes = decoded;
+        } else {
+            // Someone else's 0.4 account: its key commitment from an earlier bridge deposit on L1.
+            lezkeys::Bytes32 id{};
+            std::memcpy(id.data(), decoded.constData(), 32);
+            lezIndexKick();
+            if (const lezkeys::DepositIndex::Entry* e = m_lezIndex.find(id)) {
+                std::array<uint8_t, 35> meta{};
+                if (!lezkeys::depositMetadataForAccount(id, e->commitment, &meta)
+                    || b58Text(lezkeys::accountIdFromCommitment(e->commitment)) != text)
+                    return result::toVariantMap(result::err(QStringLiteral(
+                        "The key commitment found for %1 does not derive that account id, so nothing is built.").arg(text)));
+                QString why;
+                const int fmt = lezDepositFormatState(&why);
+                if (fmt < 0)
+                    return pending(why);
+                if (fmt == 0)
+                    return formatPaused(why);
+                out.insert(QStringLiteral("public_key"), QString());
+                out.insert(QStringLiteral("account_id"), text);
+                out.insert(QStringLiteral("key_commitment"), QString::fromStdString(lezkeys::hex(e->commitment.data(), 32)));
+                out.insert(QStringLiteral("found_slot"), QString::number(e->slot));
+                out.insert(QStringLiteral("found_deposits"), int(e->deposits));
+                out.insert(QStringLiteral("source"), QStringLiteral("l1_deposit"));
+                out.insert(QStringLiteral("metadata_hex"), QString::fromStdString(lezkeys::hex(meta.data(), meta.size())));
+                out.insert(QStringLiteral("metadata_base58"), QString::fromStdString(lezkeys::base58(meta.data(), meta.size())));
+                return result::toVariantMap(LogosResult{true, out, QVariant()});
+            }
+            const QString askKey = QStringLiteral(
+                "Ask its owner for the public key (64 hex) from "
+                "wallet account get --keys -a Public/%1 and paste that instead.").arg(text);
+            QString rpcErr;
+            const int exists = lezAccountExists(text, &rpcErr);
+            if (exists == 0)
+                return result::toVariantMap(result::err(QStringLiteral(
+                    "Account %1 has never been credited on LEZ: no deposit to it is on the chain, "
+                    "and the account id alone cannot address a deposit. ").arg(text) + askKey));
+            if (exists < 0)
+                return result::toVariantMap(result::err(QStringLiteral(
+                    "Could not ask the LEZ RPC about account %1: %2").arg(text, rpcErr)));
+            const quint64 lib = std::max(m_libSlot, m_lezIndexLib);
+            // Still reading: older blocks, or newer ones the index has not caught up with.
+            const bool reading = !m_lezIndex.backComplete(lezIndexFloor(lib))
+                                 || (lib > m_lezIndex.to() + kLezIndexChunk);
+            if (reading) {
+                if (status() != Running || !m_blockchainClient)
+                    return result::toVariantMap(result::err(QStringLiteral(
+                        "Account %1 exists on LEZ. Start the node to search L1 bridge deposits for its key commitment, or paste its public key (64 hex).")
+                        .arg(text)));
+                return pending(QStringLiteral(
+                    "Account %1 exists on LEZ. Searching L1 bridge deposits for its key commitment (%2)%3…")
+                    .arg(text, lezIndexProgressText(),
+                         m_lezIndexError.isEmpty() ? QString() : QStringLiteral("; retrying: ") + m_lezIndexError));
+            }
+            return result::toVariantMap(result::err(QStringLiteral(
+                "Account %1 exists on LEZ, but no LEZ 0.4 bridge deposit to it was found on L1 (slots %2–%3), "
+                "so its key commitment is not known here (it may have been funded inside LEZ, not through the bridge). ")
+                .arg(text).arg(m_lezIndex.from()).arg(m_lezIndex.to()) + askKey));
+        }
     } else {
-        return result::toVariantMap(result::err(QStringLiteral(
-            "Enter the recipient's LEZ public key (64 hex characters).")));
+        return result::toVariantMap(result::err(v04
+            ? QStringLiteral("Enter the recipient's LEZ account id (base58, about 44 characters) or public key (64 hex characters).")
+            : QStringLiteral("Enter the recipient's LEZ account id (base58) or public key (64 hex characters).")));
     }
-    QVariantMap out;
-    out.insert(QStringLiteral("lez_version"), netv.value(QStringLiteral("lez_version")));
-    out.insert(QStringLiteral("rpc_url"), netv.value(QStringLiteral("rpc_url")));
-    out.insert(QStringLiteral("rpc_channel_id"), netv.value(QStringLiteral("rpc_channel_id")));
-    if (idBytes.size() == 32) { // 0.3, someone else's account id
+    if (idBytes.size() == 32) { // the RPC runs 0.3, someone else's account id
         out.insert(QStringLiteral("public_key"), QString());
         out.insert(QStringLiteral("account_id"), text);
+        out.insert(QStringLiteral("source"), QStringLiteral("account_id_v03"));
         out.insert(QStringLiteral("metadata_hex"), QString::fromLatin1(idBytes.toHex()));
         out.insert(QStringLiteral("metadata_base58"), text);
         return result::toVariantMap(LogosResult{true, out, QVariant()});
@@ -4534,14 +4781,17 @@ QVariantMap BlockchainBackend::lezDepositRecipient(QString recipient)
             "LEZ would skip a deposit to it and the tokens would stay locked in the channel.")));
     const lezkeys::Bytes32 id = v04 ? lezkeys::accountIdV04(pk) : lezkeys::accountIdFromPublicKey(pk);
     out.insert(QStringLiteral("public_key"), QString::fromStdString(lezkeys::hex(pk.data(), pk.size())));
-    out.insert(QStringLiteral("account_id"), QString::fromStdString(lezkeys::base58(id.data(), id.size())));
+    out.insert(QStringLiteral("account_id"), b58Text(id));
+    out.insert(QStringLiteral("source"), source);
     if (v04) {
         QString why;
-        if (!lezDepositFormatConfirmed(&why))
-            return result::toVariantMap(result::err(QStringLiteral(
-                "Deposits to LEZ 0.4 are paused: the deposit format could not be confirmed against recent deposits on the chain, "
-                "so nothing is built (a wrong format would lock the tokens in the channel). %1").arg(why)));
+        const int fmt = lezDepositFormatState(&why);
+        if (fmt < 0)
+            return pending(why);
+        if (fmt == 0)
+            return formatPaused(why);
         const auto meta = lezkeys::depositMetadataV04(pk);
+        out.insert(QStringLiteral("key_commitment"), QString::fromStdString(lezkeys::hex(meta.data() + 3, 32)));
         out.insert(QStringLiteral("metadata_hex"), QString::fromStdString(lezkeys::hex(meta.data(), meta.size())));
         out.insert(QStringLiteral("metadata_base58"), QString::fromStdString(lezkeys::base58(meta.data(), meta.size())));
     } else {

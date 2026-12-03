@@ -44,6 +44,20 @@ Bytes32 accountIdV04(const Bytes32& xonly);
 //     SigningKeyState { key_type: Schnorr, key_commitment })) }
 //   = 0x01 0x00 0x00 || key_commitment (35 bytes).
 std::array<uint8_t, 35> depositMetadataV04(const Bytes32& xonly);
+// The same 35 bytes from a key commitment alone. A 0.4 deposit already on L1
+// carries the commitment, so a later deposit to that account can reuse it
+// without the public key (equal to depositMetadataV04(pk) when
+// commitment == keyCommitment(pk)).
+std::array<uint8_t, 35> depositMetadataFromCommitment(const Bytes32& commitment);
+// Reads a 35-byte 0.4 public-account deposit metadata (01 00 00 || commitment).
+// false for any other form (34-byte rc, 0.3 bare id, private recipients...).
+bool commitmentFromDepositMetadata(const uint8_t* data, size_t len, Bytes32* commitment);
+// Deposit metadata that credits `accountId`, built from a commitment seen on
+// L1. false, and *out untouched, unless accountIdFromCommitment(commitment)
+// equals accountId exactly: a deposit is never built for an account it would
+// not credit.
+bool depositMetadataForAccount(const Bytes32& accountId, const Bytes32& commitment,
+                               std::array<uint8_t, 35>* out);
 // ---- Older forms ----
 // Release candidates v0.4.0-rc1..rc3 took 0x01 0x00 || pk (34 bytes); the final
 // 0.4 sequencer rejects it and the tokens stay locked in the channel. Kept only

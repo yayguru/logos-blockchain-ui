@@ -243,14 +243,32 @@ Bytes32 accountIdV04(const Bytes32& xonly) {
     return accountIdFromCommitment(keyCommitment(xonly));
 }
 
-std::array<uint8_t, 35> depositMetadataV04(const Bytes32& xonly) {
-    const Bytes32 c = keyCommitment(xonly);
+std::array<uint8_t, 35> depositMetadataFromCommitment(const Bytes32& commitment) {
     std::array<uint8_t, 35> m{};
     m[0] = 0x01; // DepositRecipient::Identified
     m[1] = 0x00; // PublicAccountEvidence::Key
     m[2] = 0x00; // KeyType::Schnorr
-    std::memcpy(m.data() + 3, c.data(), 32);
+    std::memcpy(m.data() + 3, commitment.data(), 32);
     return m;
+}
+
+std::array<uint8_t, 35> depositMetadataV04(const Bytes32& xonly) {
+    return depositMetadataFromCommitment(keyCommitment(xonly));
+}
+
+bool commitmentFromDepositMetadata(const uint8_t* data, size_t len, Bytes32* commitment) {
+    if (!data || len != 35 || data[0] != 0x01 || data[1] != 0x00 || data[2] != 0x00)
+        return false;
+    std::memcpy(commitment->data(), data + 3, 32);
+    return true;
+}
+
+bool depositMetadataForAccount(const Bytes32& accountId, const Bytes32& commitment,
+                               std::array<uint8_t, 35>* out) {
+    if (accountIdFromCommitment(commitment) != accountId)
+        return false;
+    *out = depositMetadataFromCommitment(commitment);
+    return true;
 }
 
 std::string base58(const uint8_t* data, size_t len) {
