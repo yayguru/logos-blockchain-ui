@@ -14,14 +14,14 @@ Maintainer: OPDE. Not an official Logos or Basecamp release.
 
 | What | File to download | Where |
 |---|---|---|
-| Node (module) | `blockchain_module-0.4.0-windows-x86_64.lgx` | [v0.4.0-windows.2](https://github.com/yayguru/logos-blockchain-module/releases/tag/v0.4.0-windows.2) (current Latest; also listed on [module releases](https://github.com/yayguru/logos-blockchain-module/releases)) |
-| App (UI) | `blockchain_ui-0.4.1-windows-x86_64.lgx` | [v0.4.1-windows.1](https://github.com/yayguru/logos-blockchain-ui/releases/tag/v0.4.1-windows.1) (current Latest; also listed on [UI releases](https://github.com/yayguru/logos-blockchain-ui/releases)) |
+| Node (module) | `blockchain_module-0.4.2-windows-x86_64.lgx` | [v0.4.2-windows.1](https://github.com/yayguru/logos-blockchain-module/releases/tag/v0.4.2-windows.1) (current Latest; also listed on [module releases](https://github.com/yayguru/logos-blockchain-module/releases)) |
+| App (UI) | `blockchain_ui-0.4.1-windows-x86_64.lgx` | [v0.4.1-windows.2](https://github.com/yayguru/logos-blockchain-ui/releases/tag/v0.4.1-windows.2) (current Latest; also listed on [UI releases](https://github.com/yayguru/logos-blockchain-ui/releases)) |
 
 Each UI release says which module it needs. You also need **Logos Basecamp 0.4.0** for Windows
 ([`logos-basecamp-0.4.0-x86_64-setup.exe`](https://github.com/logos-co/logos-basecamp/releases/tag/0.4.0), installs per user to `%LOCALAPPDATA%\Programs\Logos Basecamp`).
-The module is the Logos testnet 0.4.0 node (needed for the network upgrade on 7 December 2026, 16:10 CET).
-UI `0.4.1-windows.1` is the official Blockchain app UI 0.4.1 plus the Windows additions; it runs on the same node,
-module `v0.4.0-windows.2` (official blockchain_module 0.4.0). The UI update itself is not related to that hard fork.
+The module is the Logos testnet node **0.4.2** (upstream logos-blockchain 0.4.2) with the Windows fixes.
+UI `0.4.1-windows.2` is the official Blockchain app UI 0.4.1 plus the Windows additions (same app as `0.4.1-windows.1`);
+it goes with module `v0.4.2-windows.1`.
 Optional: check a download against the release's `SHA256SUMS`:
 
 ```powershell
@@ -229,6 +229,13 @@ The page therefore does not start a new deposit while one sent from it is not ye
 
 A deposit with 34-byte metadata, or one to the old-style account id, is accepted on L1 but never credited. The tokens sit in the LEZ channel.
 Recovering them needs the recipient key and the LEZ side; this build does not touch them.
+
+### UI 0.4.1-windows.2 + module 0.4.2-windows.1: node 0.4.2
+
+The app is unchanged from `0.4.1-windows.1`; only its build number changed, so that **Update now** installs the new module.
+Module `v0.4.2-windows.1` is upstream node **0.4.2** (upstream changes: faster bootstrap and a bound on the RAM used during sync)
+plus the Windows fix for the node going silent: the module no longer waits forever on the node, so the app keeps updating.
+Keys, config and the chain database carry over. If Basecamp does not close within 10 minutes, quit it from Task Manager and run Update now again.
 
 ### UI 0.4.1-windows.1: official 0.4.1 merged
 

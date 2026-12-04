@@ -10,10 +10,10 @@ This fork (default branch `windows-0.4.1`) is an unofficial Windows build of the
 for Logos Basecamp. It is not an official Logos or Basecamp release and is not endorsed by the Logos project.
 Maintainer: OPDE.
 
-Latest packages, for Logos testnet v0.4.0: the **module** [`v0.4.0-windows.2`](https://github.com/yayguru/logos-blockchain-module/releases/tag/v0.4.0-windows.2)
-(`blockchain_module-0.4.0-windows-x86_64.lgx`) and the **UI** [`v0.4.1-windows.1`](https://github.com/yayguru/logos-blockchain-ui/releases/tag/v0.4.1-windows.1)
+Latest packages, for Logos testnet v0.4.0: the **module** [`v0.4.2-windows.1`](https://github.com/yayguru/logos-blockchain-module/releases/tag/v0.4.2-windows.1)
+(`blockchain_module-0.4.2-windows-x86_64.lgx`, node 0.4.2) and the **UI** [`v0.4.1-windows.2`](https://github.com/yayguru/logos-blockchain-ui/releases/tag/v0.4.1-windows.2)
 (`blockchain_ui-0.4.1-windows-x86_64.lgx`). This UI is the official Blockchain app UI 0.4.1 plus the Windows additions;
-the node stays at module 0.4.0-windows.2 and is unrelated to the testnet hard fork on 2026-12-07 16:10 CET.
+UI windows.2 is the same app as windows.1 and exists so that **Update now** installs the new module.
 
 1. Download those two files from the newest [module](https://github.com/yayguru/logos-blockchain-module/releases) and [UI](https://github.com/yayguru/logos-blockchain-ui/releases) releases,
    or use `LogosBlockchain-installer-windows.zip` from the UI release (it also installs Basecamp 0.4.0 if needed).
@@ -24,7 +24,7 @@ the node stays at module 0.4.0-windows.2 and is unrelated to the testnet hard fo
 4. **Settings → Back up your keys → Save keystore backup** (saves a verified copy to `Documents\LogosBackups`).
 5. Later updates: **Settings → About → Update now** (one click, signed and checked). Manual way: Stop Node → Reinstall module (if it changed) → Reinstall UI → Start Node.
 
-Needs Logos Basecamp 0.4.0 (official setup). The module is the 0.4.0 testnet node.
+Needs Logos Basecamp 0.4.0 (official setup). The module is the testnet node 0.4.2 (upstream logos-blockchain 0.4.2) with the Windows fixes.
 
 Do **not** install the node from Basecamp's official catalog on Windows: it has no Windows version.
 Full guide (mining, threads, stake explained, updates, troubleshooting): **[WINDOWS.md](WINDOWS.md)**.
