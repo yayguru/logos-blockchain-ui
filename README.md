@@ -10,10 +10,10 @@ This fork (default branch `windows-0.4.1`) is an unofficial Windows build of the
 for Logos Basecamp. It is not an official Logos or Basecamp release and is not endorsed by the Logos project.
 Maintainer: OPDE.
 
-Latest packages, for Logos testnet v0.4.0: the **module** [`v0.4.2-windows.1`](https://github.com/yayguru/logos-blockchain-module/releases/tag/v0.4.2-windows.1)
-(`blockchain_module-0.4.2-windows-x86_64.lgx`, node 0.4.2) and the **UI** [`v0.4.1-windows.2`](https://github.com/yayguru/logos-blockchain-ui/releases/tag/v0.4.1-windows.2)
+Latest packages, for Logos testnet v0.4.0: the **module** [`v0.4.2-windows.2`](https://github.com/yayguru/logos-blockchain-module/releases/tag/v0.4.2-windows.2)
+(`blockchain_module-0.4.2-windows-x86_64.lgx`, node 0.4.2) and the **UI** [`v0.4.1-windows.3`](https://github.com/yayguru/logos-blockchain-ui/releases/tag/v0.4.1-windows.3)
 (`blockchain_ui-0.4.1-windows-x86_64.lgx`). This UI is the official Blockchain app UI 0.4.1 plus the Windows additions;
-UI windows.2 is the same app as windows.1 and exists so that **Update now** installs the new module.
+UI windows.3 is the same app as windows.1 and exists so that **Update now** installs the new module.
 
 1. Download those two files from the newest [module](https://github.com/yayguru/logos-blockchain-module/releases) and [UI](https://github.com/yayguru/logos-blockchain-ui/releases) releases,
    or use `LogosBlockchain-installer-windows.zip` from the UI release (it also installs Basecamp 0.4.0 if needed).

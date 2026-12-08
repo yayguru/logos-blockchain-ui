@@ -14,14 +14,14 @@ Maintainer: OPDE. Not an official Logos or Basecamp release.
 
 | What | File to download | Where |
 |---|---|---|
-| Node (module) | `blockchain_module-0.4.2-windows-x86_64.lgx` | [v0.4.2-windows.1](https://github.com/yayguru/logos-blockchain-module/releases/tag/v0.4.2-windows.1) (current Latest; also listed on [module releases](https://github.com/yayguru/logos-blockchain-module/releases)) |
-| App (UI) | `blockchain_ui-0.4.1-windows-x86_64.lgx` | [v0.4.1-windows.2](https://github.com/yayguru/logos-blockchain-ui/releases/tag/v0.4.1-windows.2) (current Latest; also listed on [UI releases](https://github.com/yayguru/logos-blockchain-ui/releases)) |
+| Node (module) | `blockchain_module-0.4.2-windows-x86_64.lgx` | [v0.4.2-windows.2](https://github.com/yayguru/logos-blockchain-module/releases/tag/v0.4.2-windows.2) (current Latest; also listed on [module releases](https://github.com/yayguru/logos-blockchain-module/releases)) |
+| App (UI) | `blockchain_ui-0.4.1-windows-x86_64.lgx` | [v0.4.1-windows.3](https://github.com/yayguru/logos-blockchain-ui/releases/tag/v0.4.1-windows.3) (current Latest; also listed on [UI releases](https://github.com/yayguru/logos-blockchain-ui/releases)) |
 
 Each UI release says which module it needs. You also need **Logos Basecamp 0.4.0** for Windows
 ([`logos-basecamp-0.4.0-x86_64-setup.exe`](https://github.com/logos-co/logos-basecamp/releases/tag/0.4.0), installs per user to `%LOCALAPPDATA%\Programs\Logos Basecamp`).
 The module is the Logos testnet node **0.4.2** (upstream logos-blockchain 0.4.2) with the Windows fixes.
-UI `0.4.1-windows.2` is the official Blockchain app UI 0.4.1 plus the Windows additions (same app as `0.4.1-windows.1`);
-it goes with module `v0.4.2-windows.1`.
+UI `0.4.1-windows.3` is the official Blockchain app UI 0.4.1 plus the Windows additions (same app as `0.4.1-windows.1`);
+it goes with module `v0.4.2-windows.2`.
 Optional: check a download against the release's `SHA256SUMS`:
 
 ```powershell
@@ -229,6 +229,11 @@ The page therefore does not start a new deposit while one sent from it is not ye
 
 A deposit with 34-byte metadata, or one to the old-style account id, is accepted on L1 but never credited. The tokens sit in the LEZ channel.
 Recovering them needs the recipient key and the LEZ side; this build does not touch them.
+
+### UI 0.4.1-windows.3 + module 0.4.2-windows.2: module logging no longer blocks
+
+The app is unchanged from `0.4.1-windows.1`; only its build number changed, so that **Update now** installs the new module.
+Module `v0.4.2-windows.2` writes its log lines through a bounded queue and one logger thread. Before, a stderr pipe that nobody drained could block the module's own threads in `fprintf`, and the app showed "No response from the node" for hours while the node kept running. Same node 0.4.2. Keys, config and the chain database carry over.
 
 ### UI 0.4.1-windows.2 + module 0.4.2-windows.1: node 0.4.2
 
