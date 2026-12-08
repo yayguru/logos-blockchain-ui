@@ -5532,7 +5532,7 @@ QVariantMap BlockchainBackend::lezSendStatus(QString txHash)
 
 // ---- windows.16: accounts, receive, about ------------------------------------
 
-static const char* const kUiBuild = "0.4.1-windows.2";
+static const char* const kUiBuild = "0.4.1-windows.3";
 static const char* const kModuleMin = "0.4.0-windows.1";
 
 QVariantMap BlockchainBackend::createAccount(QString title)
