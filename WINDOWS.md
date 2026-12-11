@@ -35,6 +35,16 @@ section 2 for you — see [One-click installer](#one-click-installer).
 
 ## 2. Install in Basecamp (module first, then UI)
 
+> **Basecamp 0.4.2 (Windows: 0.4.2-rc.1, 10.12.2026):** Package Manager refuses a local package named
+> `blockchain_module` or `blockchain_ui` unless Logos signed it ("Uses the name of a Logos package but isn't
+> signed by Logos"). This unofficial build is signed with the maintainer's key, so on Basecamp 0.4.2 do **not**
+> use **Install Local Package**, **Upgrade** or **Reinstall** for these two files. Packages already installed keep
+> working: Basecamp 0.4.2 checks the name only when a package goes through its install dialog.
+> Use the [one-click installer](#one-click-installer), **Settings → About → Update now**, or
+> `windows/Install-LgxDirect.ps1`, which put the packages in the same folders without that dialog.
+> The package names stay `blockchain_module` and `blockchain_ui`: other apps depend on `blockchain_module`
+> by that name.
+
 1. Put each `.lgx` in its **own new empty folder** (the file names never change between versions,
    so this stops the file dialog from picking an old copy).
 2. Basecamp → **Package Manager → Install Local Package** → pick the **module** `.lgx`.
@@ -46,6 +56,12 @@ section 2 for you — see [One-click installer](#one-click-installer).
    Do not Trust a package from any other or unknown signer.
    After this signer is trusted, later updates use **Upgrade**, **Reinstall**, or **Settings → About → Update now**.
 5. If Windows Firewall asks about `logos_host.exe`, Cancel is fine; outgoing connections still work.
+
+   On Basecamp 0.4.2, steps 2–3 are refused (see the note above). Unpack the files instead, with Basecamp closed:
+
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\windows\Install-LgxDirect.ps1 -UserDir "$env:LOCALAPPDATA\LogosBlockchain\basecamp" -ModuleLgx .\blockchain_module-0.4.2-windows-x86_64.lgx -UiLgx .\blockchain_ui-0.4.1-windows-x86_64.lgx
+   ```
 
 ## 3. First start
 
