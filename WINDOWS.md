@@ -15,12 +15,13 @@ Maintainer: OPDE. Not an official Logos or Basecamp release.
 | What | File to download | Where |
 |---|---|---|
 | Node (module) | `blockchain_module-0.4.2-windows-x86_64.lgx` | [v0.4.2-windows.2](https://github.com/yayguru/logos-blockchain-module/releases/tag/v0.4.2-windows.2) (current Latest; also listed on [module releases](https://github.com/yayguru/logos-blockchain-module/releases)) |
-| App (UI) | `blockchain_ui-0.4.1-windows-x86_64.lgx` | [v0.4.1-windows.3](https://github.com/yayguru/logos-blockchain-ui/releases/tag/v0.4.1-windows.3) (current Latest; also listed on [UI releases](https://github.com/yayguru/logos-blockchain-ui/releases)) |
+| App (UI) | `blockchain_ui-0.4.1-windows-x86_64.lgx` | [v0.4.1-windows.4](https://github.com/yayguru/logos-blockchain-ui/releases/tag/v0.4.1-windows.4) (current Latest; also listed on [UI releases](https://github.com/yayguru/logos-blockchain-ui/releases)) |
 
-Each UI release says which module it needs. You also need **Logos Basecamp 0.4.0** for Windows
-([`logos-basecamp-0.4.0-x86_64-setup.exe`](https://github.com/logos-co/logos-basecamp/releases/tag/0.4.0), installs per user to `%LOCALAPPDATA%\Programs\Logos Basecamp`).
+Each UI release says which module it needs. You also need **Logos Basecamp** for Windows, the newest version you can get: this build was tested on **0.4.0, 0.4.1 and 0.4.2-rc.1**
+([0.4.2-rc.1 setup](https://github.com/logos-co/logos-basecamp/releases/tag/pre-release-488dfe4-1610), installs per user to `%LOCALAPPDATA%\Programs\Logos Basecamp`).
+The one-click installer installs it for you and never downgrades an installed Basecamp.
 The module is the Logos testnet node **0.4.2** (upstream logos-blockchain 0.4.2) with the Windows fixes.
-UI `0.4.1-windows.3` is the official Blockchain app UI 0.4.1 plus the Windows additions (same app as `0.4.1-windows.1`);
+UI `0.4.1-windows.4` (the same package file as `0.4.1-windows.3`, with the updated one-click installer) is the official Blockchain app UI 0.4.1 plus the Windows additions (same app as `0.4.1-windows.1`);
 it goes with module `v0.4.2-windows.2`.
 Optional: check a download against the release's `SHA256SUMS`:
 
@@ -179,11 +180,12 @@ It needs *Resume after restart* to be on (the default) for the node to come back
 ## One-click installer
 
 `Install-LogosBlockchain.cmd` (inside `LogosBlockchain-installer-windows.zip` on the UI release, source in `windows/`):
-installs Basecamp 0.4.0 if it is missing or older (official setup, pinned sha256), downloads both packages and checks their sha256,
-puts them exactly where Basecamp's **Reinstall** would, backs up older copies to `<user dir>\backups\`,
+installs the newest tested Basecamp (0.4.2-rc.1; official setup, pinned sha256) if Basecamp is missing or older, and leaves a Basecamp that is
+the same or newer alone (it never downgrades or reinstalls it). It then downloads both packages and checks their sha256,
+writes them straight into the user folders (the same layout as Basecamp's **Reinstall**, and the only way that works on Basecamp 0.4.2), backs up older copies to `<user dir>\backups\`,
 adds a *Logos Blockchain* desktop shortcut and starts Basecamp. Close Basecamp first.
 It never creates keys and never touches Basecamp's trusted-publisher list.
-Options: `-UserDir <dir>`, `-ModuleLgx <file>` / `-UiLgx <file>`, `-DryRun`, `-NoLaunch`, `-NoShortcut`.
+Options: `-UserDir <dir>`, `-ModuleLgx <file>` / `-UiLgx <file>`, `-Latest` (ask GitHub for the newest Basecamp Windows setup; used only if newer than the tested one and GitHub lists its sha256), `-DryRun`, `-NoLaunch`, `-NoShortcut`.
 
 Signer key (both packages):
 `did:jwk:eyJjcnYiOiJFZDI1NTE5Iiwia3R5IjoiT0tQIiwieCI6InRpMUIwVG5nODRHTU5wTThCOXNsZmZUSmdJWVJMWHlsNVppOFBiQ2daMW8ifQ`
@@ -245,6 +247,10 @@ The page therefore does not start a new deposit while one sent from it is not ye
 
 A deposit with 34-byte metadata, or one to the old-style account id, is accepted on L1 but never credited. The tokens sit in the LEZ channel.
 Recovering them needs the recipient key and the LEZ side; this build does not touch them.
+
+### UI 0.4.1-windows.4: installer for Basecamp 0.4.2, never downgrades Basecamp
+
+Same app and same package file as windows.3. Only the one-click installer changed: it installs the newest tested Basecamp (0.4.2-rc.1) when Basecamp is missing or older and leaves a Basecamp that is the same or newer alone (before, it also replaced a newer Basecamp with 0.4.0). It writes the two packages straight into the user folders, which is what works on Basecamp 0.4.2 (Package Manager there refuses the names `blockchain_module` and `blockchain_ui` unless Logos signed them). Tested on Windows 10 x64 with Basecamp 0.4.2-rc.1: those two refusals, packages installed on 0.4.0 still loading after the upgrade to 0.4.2, a fresh direct install loading the module and the app, and **Update now** swapping a package. Nothing was started on a real node config.
 
 ### UI 0.4.1-windows.3 + module 0.4.2-windows.2: module logging no longer blocks
 

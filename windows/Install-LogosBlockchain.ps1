@@ -3,11 +3,17 @@
   One-click setup of the Logos Blockchain node + UI (unofficial Windows build) in Logos Basecamp.
 
 .DESCRIPTION
-  1. Installs Logos Basecamp 0.4.0 (official logos-co setup, sha256-pinned) if it is missing
-     or older (an older Basecamp is upgraded in place; user directories are kept).
+  1. Installs the newest Logos Basecamp for Windows that this build was tested with (official
+     logos-co setup, sha256-pinned; 0.4.2-rc.1 at the time of writing) if Basecamp is missing or
+     OLDER (an older Basecamp is upgraded in place; user directories are kept). A Basecamp that
+     is the same or NEWER is never touched: this script never downgrades or reinstalls it.
+     With -Latest it asks GitHub for the newest Windows setup of logos-co/logos-basecamp instead
+     (used only when it is newer than the tested one and GitHub publishes its sha256).
   2. Downloads blockchain_module and blockchain_ui (.lgx, sha256-pinned) from the GitHub release.
   3. Unpacks them into a Basecamp user directory of their own, the same layout Basecamp's
-     "Install Local Package" writes. Nothing is added to Basecamp's trusted keyring.
+     "Install Local Package" writes (a direct folder write, so it also works on Basecamp 0.4.2,
+     whose Package Manager refuses these two package names because they are Logos catalogue
+     names). Nothing is added to Basecamp's trusted keyring.
   4. Creates a desktop shortcut and starts Basecamp with that user directory.
   In the Blockchain app, "Quick start" then writes the node config and starts the node.
   From then on the module restarts the same node (and mining) by itself, also after
@@ -19,7 +25,10 @@
 .PARAMETER UserDir   Basecamp user directory (default: %LOCALAPPDATA%\LogosBlockchain\basecamp).
 .PARAMETER ModuleLgx Use this local blockchain_module .lgx instead of downloading (its sha256 must match).
 .PARAMETER UiLgx     Use this local blockchain_ui .lgx instead of downloading (its sha256 must match).
+.PARAMETER Latest    Resolve the newest Basecamp Windows setup from the GitHub releases API instead of using
+                     the tested pin (never lower than the pin; needs the sha256 GitHub lists for the file).
 .PARAMETER DryRun    Check and unpack into a temp folder only; change nothing.
+.PARAMETER AssumeInstalledVersion  Only with -DryRun: pretend this Basecamp version is installed (to see the decision).
 .PARAMETER NoLaunch  Do not start Basecamp at the end.
 .PARAMETER NoShortcut Do not create the desktop shortcut.
 #>
@@ -28,7 +37,9 @@ param(
   [string]$UserDir = (Join-Path $env:LOCALAPPDATA 'LogosBlockchain\basecamp'),
   [string]$ModuleLgx = '',
   [string]$UiLgx = '',
+  [switch]$Latest,
   [switch]$DryRun,
+  [string]$AssumeInstalledVersion = '',
   [switch]$NoLaunch,
   [switch]$NoShortcut
 )
@@ -42,9 +53,10 @@ $Packages = @(
   @{ Name = 'blockchain_ui';     Kind = 'plugins'; Url = '@UI_URL@';     Sha256 = '@UI_SHA@' }
 )
 $Basecamp = @{
-  Version = '0.4.0'
-  Url    = 'https://github.com/logos-co/logos-basecamp/releases/download/0.4.0/logos-basecamp-0.4.0-x86_64-setup.exe'
-  Sha256 = 'bee7012e944084a6172989200e7bfe1a13a89d5e31e84b22ef53b8d841f98f2c'
+  # Newest Windows Basecamp this build was tested with (packages load by direct install, update path works).
+  Version = '0.4.2-rc.1'
+  Url    = 'https://github.com/logos-co/logos-basecamp/releases/download/pre-release-488dfe4-1610/logos-basecamp-0.4.2-rc.1-x86_64-setup.exe'
+  Sha256 = 'e1ac503d84b064fc5d5e47f884ab97f7d1f2e9788f655a18b406a4ee9183fadb'
   Exe    = (Join-Path $env:LOCALAPPDATA 'Programs\Logos Basecamp\bin\LogosBasecamp.exe')
 }
 # The official setup installs to "%LOCALAPPDATA%\Programs\Logos Basecamp"; prefer the location it registered.
@@ -60,6 +72,50 @@ function Step([string]$s) { Write-Host ("==> " + $s) -ForegroundColor Cyan }
 function Info([string]$s) { Write-Host ("    " + $s) }
 function Fail([string]$s, [int]$code) { Write-Host ("ERROR: " + $s) -ForegroundColor Red; exit $code }
 function Sha([string]$p) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLower() }
+
+# ---- version helpers (semantic versions such as 0.4.1, 0.4.2-rc.1, 0.4.2) ----
+function Parse-Ver([string]$s) {
+  if ($s -notmatch '^\s*v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z][0-9A-Za-z.-]*))?') { return $null }
+  return @{ Raw = $s.Trim(); Nums = @([int]$Matches[1], [int]$Matches[2], [int]$Matches[3]); Pre = [string]$Matches[4] }
+}
+# 1 if a is newer than b, -1 if older, 0 if equal. A release (no suffix) is newer than its own rc.
+function Compare-Ver($a, $b) {
+  for ($i = 0; $i -lt 3; $i++) { if ($a.Nums[$i] -gt $b.Nums[$i]) { return 1 } ; if ($a.Nums[$i] -lt $b.Nums[$i]) { return -1 } }
+  if (-not $a.Pre -and -not $b.Pre) { return 0 }
+  if (-not $a.Pre) { return 1 }
+  if (-not $b.Pre) { return -1 }
+  $x = $a.Pre.Split('.'); $y = $b.Pre.Split('.')
+  for ($i = 0; $i -lt [Math]::Max($x.Count, $y.Count); $i++) {
+    if ($i -ge $x.Count) { return -1 }
+    if ($i -ge $y.Count) { return 1 }
+    $xn = $x[$i] -match '^\d+$'; $yn = $y[$i] -match '^\d+$'
+    if ($xn -and $yn) { $d = [int64]$x[$i] - [int64]$y[$i]; if ($d -ne 0) { return [Math]::Sign($d) } }
+    elseif ($xn) { return -1 }
+    elseif ($yn) { return 1 }
+    else { $d = [string]::CompareOrdinal($x[$i], $y[$i]); if ($d -ne 0) { return [Math]::Sign($d) } }
+  }
+  return 0
+}
+# Newest Basecamp Windows setup on GitHub whose sha256 GitHub publishes; $null when it cannot be told.
+function Resolve-LatestBasecamp {
+  try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $rel = Invoke-RestMethod -UseBasicParsing -Uri 'https://api.github.com/repos/logos-co/logos-basecamp/releases?per_page=50' -Headers @{ 'User-Agent' = 'logos-blockchain-setup'; 'Accept' = 'application/vnd.github+json' }
+  } catch { Info ("could not ask GitHub for the newest Basecamp: " + $_.Exception.Message); return $null }
+  $best = $null
+  foreach ($r in $rel) {
+    if ($r.draft) { continue }
+    foreach ($a in $r.assets) {
+      if ($a.name -notmatch '^logos-basecamp-(.+)-x86_64-setup\.exe$') { continue }
+      $v = Parse-Ver $Matches[1]
+      if (-not $v) { continue }
+      if ([string]$a.browser_download_url -notmatch '^https://github\.com/logos-co/logos-basecamp/releases/download/[A-Za-z0-9._%-]+/[A-Za-z0-9._%-]+$') { continue }
+      if ([string]$a.digest -notmatch '^sha256:([0-9a-f]{64})$') { continue }
+      if (-not $best -or (Compare-Ver $v $best.V) -gt 0) { $best = @{ V = $v; Version = $v.Raw; Url = [string]$a.browser_download_url; Sha256 = $Matches[1] } }
+    }
+  }
+  return $best
+}
 
 function Fetch([string]$url, [string]$sha, [string]$dest) {
   if (Test-Path -LiteralPath $dest) { if ((Sha $dest) -eq $sha) { return } ; Remove-Item -LiteralPath $dest -Force }
@@ -87,20 +143,40 @@ function BasecampVersion {
   if ($v) { return [string]$v } ; return ''
 }
 $have = BasecampVersion
-$needSetup = -not (Test-Path -LiteralPath $Basecamp.Exe) -or ($have -and $have -ne $Basecamp.Version)
+if ($AssumeInstalledVersion) { if ($DryRun) { $have = $AssumeInstalledVersion } else { Fail '-AssumeInstalledVersion works only with -DryRun.' 2 } }
+$target = @{ Version = $Basecamp.Version; Url = $Basecamp.Url; Sha256 = $Basecamp.Sha256 }
+$target.V = Parse-Ver $target.Version
+if ($Latest) {
+  $l = Resolve-LatestBasecamp
+  if ($l -and (Compare-Ver $l.V $target.V) -gt 0) {
+    Info ("newest Basecamp on GitHub: {0} (newer than the tested {1}; this build has not been tested with it)" -f $l.Version, $target.Version)
+    $target = $l
+  } elseif ($l) { Info ("newest Basecamp on GitHub is {0}; using {1}" -f $l.Version, $target.Version) }
+  else { Info ("using the tested Basecamp {0}" -f $target.Version) }
+}
+$haveV = Parse-Ver $have
+$exeThere = Test-Path -LiteralPath $Basecamp.Exe
+# Install only when Basecamp is missing or OLDER than the target. Same or newer is left alone, always.
+$needSetup = $false
+if (-not $exeThere) { $needSetup = $true }
+elseif (-not $haveV) { Info ("found {0}; its version ('{1}') cannot be read, so it is left as it is" -f $Basecamp.Exe, $have) }
+elseif ((Compare-Ver $haveV $target.V) -lt 0) { $needSetup = $true }
 if (-not $needSetup) {
-  Info ("found {0} {1}" -f $Basecamp.Exe, $have)
+  if ($exeThere -and $haveV) {
+    if ((Compare-Ver $haveV $target.V) -eq 0) { Info ("found {0} {1}: already the target version, left as it is" -f $Basecamp.Exe, $have) }
+    else { Info ("found {0} {1}: newer than {2}, left as it is (never downgraded)" -f $Basecamp.Exe, $have, $target.Version) }
+  }
 } elseif ($DryRun) {
-  Info ("installed: '{0}'; a real run would install the official {1} setup" -f $have, $Basecamp.Version)
+  Info ("installed: '{0}'; a real run would install the official Basecamp {1} setup" -f $have, $target.Version)
 } else {
   $anyBc = @(Get-Process -Name LogosBasecamp -ErrorAction SilentlyContinue)
-  if ($anyBc.Count -gt 0) { Fail ("Basecamp {0} must be upgraded to {1}. Quit Basecamp (right-click its icon next to the clock -> Quit) and run the setup again." -f $have, $Basecamp.Version) 5 }
+  if ($anyBc.Count -gt 0) { Fail ("Basecamp {0} must be upgraded to {1}. Quit Basecamp (right-click its icon next to the clock -> Quit) and run the setup again." -f $(if ($have) { $have } else { '(unknown)' }), $target.Version) 5 }
   $setup = Join-Path $work 'logos-basecamp-setup.exe'
-  Fetch $Basecamp.Url $Basecamp.Sha256 $setup
-  Info ("running the official {0} setup (silent)" -f $Basecamp.Version)
+  Fetch $target.Url $target.Sha256 $setup
+  Info ("running the official Basecamp {0} setup (silent)" -f $target.Version)
   $p = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
   $Basecamp.Exe = Resolve-BasecampExe
-  if ($p.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $Basecamp.Exe)) { Fail ("Basecamp setup failed (exit {0}). Install it by hand from {1} and run this again." -f $p.ExitCode, $Basecamp.Url) 4 }
+  if ($p.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $Basecamp.Exe)) { Fail ("Basecamp setup failed (exit {0}). Install it by hand from {1} and run this again." -f $p.ExitCode, $target.Url) 4 }
 }
 
 # ---- 2. refuse while this Basecamp runs ----

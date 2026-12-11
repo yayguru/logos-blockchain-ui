@@ -11,12 +11,12 @@ for Logos Basecamp. It is not an official Logos or Basecamp release and is not e
 Maintainer: OPDE.
 
 Latest packages, for Logos testnet v0.4.0: the **module** [`v0.4.2-windows.2`](https://github.com/yayguru/logos-blockchain-module/releases/tag/v0.4.2-windows.2)
-(`blockchain_module-0.4.2-windows-x86_64.lgx`, node 0.4.2) and the **UI** [`v0.4.1-windows.3`](https://github.com/yayguru/logos-blockchain-ui/releases/tag/v0.4.1-windows.3)
+(`blockchain_module-0.4.2-windows-x86_64.lgx`, node 0.4.2) and the **UI** [`v0.4.1-windows.4`](https://github.com/yayguru/logos-blockchain-ui/releases/tag/v0.4.1-windows.4)
 (`blockchain_ui-0.4.1-windows-x86_64.lgx`). This UI is the official Blockchain app UI 0.4.1 plus the Windows additions;
-UI windows.3 is the same app as windows.1 and exists so that **Update now** installs the new module.
+UI windows.4 is the same app as windows.3 and windows.1 (same package file); it only brings the new one-click installer (Basecamp 0.4.2 support, never downgrades Basecamp).
 
 1. Download those two files from the newest [module](https://github.com/yayguru/logos-blockchain-module/releases) and [UI](https://github.com/yayguru/logos-blockchain-ui/releases) releases,
-   or use `LogosBlockchain-installer-windows.zip` from the UI release (it also installs Basecamp 0.4.0 if needed).
+   or use `LogosBlockchain-installer-windows.zip` from the UI release (it also installs the newest tested Basecamp, 0.4.2-rc.1, if Basecamp is missing or older; it never downgrades).
 2. Basecamp → Package Manager → Install Local Package: **module first, then UI**.
    The first time, Basecamp shows **Trust & install** or **Trust & upgrade** for this unofficial package (the signer name shown is "yayguru"). That is expected for **this** build only — it is how the maintainer key is added. Do not Trust a package from anyone else or an unknown signer.
    After this signer is trusted: **Upgrade**, **Reinstall**, or **Settings → About → Update now**.
@@ -24,7 +24,7 @@ UI windows.3 is the same app as windows.1 and exists so that **Update now** inst
 4. **Settings → Back up your keys → Save keystore backup** (saves a verified copy to `Documents\LogosBackups`).
 5. Later updates: **Settings → About → Update now** (one click, signed and checked). Manual way: Stop Node → Reinstall module (if it changed) → Reinstall UI → Start Node.
 
-Needs Logos Basecamp 0.4.0 (official setup). The module is the testnet node 0.4.2 (upstream logos-blockchain 0.4.2) with the Windows fixes.
+Needs Logos Basecamp 0.4.0 or newer (official setup; tested up to 0.4.2-rc.1). On Basecamp 0.4.2 use the one-click installer or `windows/Install-LgxDirect.ps1` instead of Install Local Package (see WINDOWS.md). The module is the testnet node 0.4.2 (upstream logos-blockchain 0.4.2) with the Windows fixes.
 
 Do **not** install the node from Basecamp's official catalog on Windows: it has no Windows version.
 Full guide (mining, threads, stake explained, updates, troubleshooting): **[WINDOWS.md](WINDOWS.md)**.
