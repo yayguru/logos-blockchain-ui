@@ -1,167 +1,180 @@
-# logos-blockchain-ui
+```text
+╔══════════════════════════════════════════════════════════════════╗
+║    ▀▄        │                                                   ║
+║     ▀█▄      │   L O G O S   W I N D O W S   N O D E             ║
+║     ▄▀█▄     │   ─────────────────────────────────────────────   ║
+║    ▄▀  ▀█▄   │   Unofficial Windows build                        ║
+║   ▀▀     ▀▀  │                                                   ║
+╚══════════════════════════════════════════════════════════════════╝
+```
 
-A QML + C++ backend UI module for the [Logos](https://logos.co) platform that provides a graphical interface to control and monitor the Logos blockchain node.
+<p align="center">
+  <a href="https://github.com/yayguru/logos-blockchain-ui/releases/latest">
+    <img src="https://img.shields.io/github/v/release/yayguru/logos-blockchain-ui?label=UI%20Release&color=f97316" alt="UI Release">
+  </a>
+  <a href="https://github.com/yayguru/logos-blockchain-module/releases/latest">
+    <img src="https://img.shields.io/github/v/release/yayguru/logos-blockchain-module?label=Node%20Module&color=22c55e" alt="Node Module Release">
+  </a>
+  <img src="https://img.shields.io/badge/Logos%20Node-0.4.4-2563eb" alt="Logos Node 0.4.4">
+  <img src="https://img.shields.io/badge/Basecamp-0.4.2-6366f1" alt="Logos Basecamp 0.4.2">
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0ea5e9" alt="Windows 10/11 x64">
+  <img src="https://img.shields.io/badge/Build-Unofficial%20Windows%20build-64748b" alt="Unofficial Windows build">
+</p>
 
-Built with [`logos-module-builder`](https://github.com/logos-co/logos-module-builder) using the `mkLogosQmlModule` pattern (QML frontend + C++ backend with Qt Remote Objects).
-
-## Unofficial Windows build — start here
-
-This fork (default branch `windows-0.4.1`) is an unofficial Windows build of the Logos Blockchain node and app
-for Logos Basecamp. It is not an official Logos or Basecamp release and is not endorsed by the Logos project.
-Maintainer: OPDE.
-
-Latest packages, for Logos testnet v0.4.0: the **module** [`v0.4.2-windows.2`](https://github.com/yayguru/logos-blockchain-module/releases/tag/v0.4.2-windows.2)
-(`blockchain_module-0.4.2-windows-x86_64.lgx`, node 0.4.2) and the **UI** [`v0.4.1-windows.4`](https://github.com/yayguru/logos-blockchain-ui/releases/tag/v0.4.1-windows.4)
-(`blockchain_ui-0.4.1-windows-x86_64.lgx`). This UI is the official Blockchain app UI 0.4.1 plus the Windows additions;
-UI windows.4 is the same app as windows.3 and windows.1 (same package file); it only brings the new one-click installer (Basecamp 0.4.2 support, never downgrades Basecamp).
-
-1. Download those two files from the newest [module](https://github.com/yayguru/logos-blockchain-module/releases) and [UI](https://github.com/yayguru/logos-blockchain-ui/releases) releases,
-   or use `LogosBlockchain-installer-windows.zip` from the UI release (it also installs the newest tested Basecamp, 0.4.2-rc.1, if Basecamp is missing or older; it never downgrades).
-2. Basecamp → Package Manager → Install Local Package: **module first, then UI**.
-   The first time, Basecamp shows **Trust & install** or **Trust & upgrade** for this unofficial package (the signer name shown is "yayguru"). That is expected for **this** build only — it is how the maintainer key is added. Do not Trust a package from anyone else or an unknown signer.
-   After this signer is trusted: **Upgrade**, **Reinstall**, or **Settings → About → Update now**.
-3. Open **Blockchain**. If you already have a node, choose *Use an existing config* (keep one node — never start a second one). New users: *Start a new node*. Then **Start Node**.
-4. **Settings → Back up your keys → Save keystore backup** (saves a verified copy to `Documents\LogosBackups`).
-5. Later updates: **Settings → About → Update now** (one click, signed and checked). Manual way: Stop Node → Reinstall module (if it changed) → Reinstall UI → Start Node.
-
-Needs Logos Basecamp 0.4.0 or newer (official setup; tested up to 0.4.2-rc.1). On Basecamp 0.4.2 use the one-click installer or `windows/Install-LgxDirect.ps1` instead of Install Local Package (see WINDOWS.md). The module is the testnet node 0.4.2 (upstream logos-blockchain 0.4.2) with the Windows fixes.
-
-Do **not** install the node from Basecamp's official catalog on Windows: it has no Windows version.
-Full guide (mining, threads, stake explained, updates, troubleshooting): **[WINDOWS.md](WINDOWS.md)**.
+> [!NOTE]
+> **Unofficial Windows build** of the Logos Blockchain node (`0.4.4`) and Blockchain app UI (`0.4.1-windows.5`) for **Logos Basecamp** on Windows 10/11 x64.
+> Not an official Logos or Basecamp release and not endorsed by the Logos project. Maintainer: OPDE.
 
 ---
 
-The rest of this README is the upstream developer documentation.
+## Choose Your Setup Path
 
-## Features
+Pick the option that matches your PC:
 
-- Start/Stop blockchain node
-- Configure node parameters (config path, deployment)
-- Check wallet balances
-- Monitor node status and information
-- Account management
+<p align="center">
+  <a href="#already-have-basecamp">
+    <img src="https://img.shields.io/badge/%E2%9C%85%20Already%20have%20Basecamp%20installed%3F-Click%20for%20step--by--step%20guide-22c55e?style=for-the-badge" alt="Already have Basecamp installed?">
+  </a>
+  &nbsp;&nbsp;
+  <a href="#basecamp-not-installed">
+    <img src="https://img.shields.io/badge/%F0%9F%9A%80%20Basecamp%20not%20installed%20yet%3F-Click%20for%20fresh%20install%20guide-f97316?style=for-the-badge" alt="Basecamp not installed yet?">
+  </a>
+</p>
 
-## Standalone App Quickstart
+| Component | Version | Repository |
+| :--- | :--- | :--- |
+| **Logos Basecamp** (official desktop app) | `0.4.2` | [`logos-co/logos-basecamp`](https://github.com/logos-co/logos-basecamp/releases) |
+| **Blockchain Node Module** (unofficial Windows build) | `v0.4.4-windows.1` (node `0.4.4`) | [`yayguru/logos-blockchain-module`](https://github.com/yayguru/logos-blockchain-module/releases/latest) |
+| **Blockchain UI + One-Click Installer** (unofficial Windows build) | `v0.4.1-windows.5` | [`yayguru/logos-blockchain-ui`](https://github.com/yayguru/logos-blockchain-ui/releases/latest) |
 
-1. Build and run the app:
+> [!IMPORTANT]
+> Do **not** install the blockchain node from Basecamp's built-in catalog on Windows — the official catalog does not include a Windows node binary. Always use the installer below.
 
-```bash
-nix run
+---
+
+## Preview
+
+<p align="center">
+  <img src="docs/screenshots/node-dashboard.png" alt="Logos Blockchain Node dashboard running inside Basecamp 0.4.2 on Windows" width="880">
+  <br>
+  <sub><b>Node Dashboard:</b> live sync status, peers, Blend mode, epoch, CPU/RAM/disk usage, and one-click node &amp; mining controls (balances and Peer ID hidden).</sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/mining-autoclaim.png" alt="Logos Blockchain Mining and Auto-claim tab inside Basecamp 0.4.2 on Windows" width="880">
+  <br>
+  <sub><b>Mining &amp; Auto-claim:</b> adjust CPU threads on the fly without restarting the node, and enable automatic reward claiming (balances and wallet address hidden).</sub>
+</p>
+
+---
+
+<a id="already-have-basecamp"></a>
+## ✅ Already have Basecamp installed?
+
+Use this path if **Logos Basecamp** is already installed on your Windows PC.
+
+> **Safe with your existing Basecamp:** The installer upgrades Basecamp to `0.4.2` **only** if your installed Basecamp is older. If you already have `0.4.2` or newer, Basecamp is **never downgraded or reinstalled** — your existing user directory, wallets, and keys stay untouched.
+
+### Step 1 — Close Basecamp
+If Logos Basecamp is currently running, close it cleanly so the Windows module files are not locked.
+
+### Step 2 — Run the one-click installer
+1. Download **`LogosBlockchain-installer-windows.zip`** from the [latest UI release](https://github.com/yayguru/logos-blockchain-ui/releases/latest).
+2. Extract the zip file into any folder.
+3. Double-click **`Install-LogosBlockchain.cmd`** (no Administrator rights required).
+
+What the script does automatically:
+- Checks your installed Basecamp version (upgrades only if older than `0.4.2`; never downgrades).
+- Downloads `blockchain_module-0.4.4-windows-x86_64.lgx` and `blockchain_ui-0.4.1-windows-x86_64.lgx` and verifies their pinned **SHA-256** checksums.
+- Installs both packages directly into your Basecamp profile (`modules/` and `plugins/`), compatible with Basecamp `0.4.2`.
+
+> **Upgrading from an earlier `0.4.1-windows.3` or `0.4.1-windows.4` build?** Run the installer once for `v0.4.1-windows.5` (this release rotates the 1-click updater signing key). After that, future releases update with one click inside **Settings → About → Update now**.
+
+### Step 3 — Launch Basecamp and continue
+Open **Logos Basecamp** and jump to **[First Run & Daily Use](#first-run)** below.
+
+---
+
+<a id="basecamp-not-installed"></a>
+## 🚀 Basecamp not installed yet?
+
+Use this path for a **brand-new Windows 10/11 x64 setup**. You do **not** need WSL, Docker, or Administrator privileges.
+
+### Step 1 — Download the one-click installer
+1. Open the [latest UI release](https://github.com/yayguru/logos-blockchain-ui/releases/latest).
+2. Download **`LogosBlockchain-installer-windows.zip`**.
+3. Right-click the zip → **Extract All…** into a folder (for example, `Downloads\LogosBlockchain-installer`).
+
+### Step 2 — Run `Install-LogosBlockchain.cmd`
+Double-click **`Install-LogosBlockchain.cmd`** inside the extracted folder.
+- If Windows SmartScreen asks for confirmation, click **More info → Run anyway** (the installer script is open-source in [`windows/Install-LogosBlockchain.ps1`](windows/Install-LogosBlockchain.ps1)).
+- The installer automatically:
+  1. Downloads and installs the official **Logos Basecamp `0.4.2`** Windows setup (SHA-256 verified).
+  2. Downloads and verifies **`blockchain_module 0.4.4+windows.1`** and **`blockchain_ui 0.4.1-windows.5`**.
+  3. Installs both packages into Basecamp and prints `Done.` when ready.
+
+### Step 3 — Launch Logos Basecamp
+Open **Logos Basecamp** from the Start Menu and follow **[First Run & Daily Use](#first-run)** below.
+
+---
+
+<a id="first-run"></a>
+## 🧭 First Run & Daily Use
+
+### 1. Open the Blockchain app & start your node
+1. Click the **Blockchain** icon in Basecamp's left sidebar.
+2. Choose how to initialize:
+   - **New users:** click **Start a new node** (creates a fresh config and wallet keystore automatically).
+   - **Existing node users:** click **Use an existing config** and point to your existing `user_config.yaml` *(keep only one node per wallet — never run two nodes with the same keys)*.
+3. Click **Start Node**. Within a few seconds, the status switches to **Online** and begins syncing peers and blocks.
+
+### 2. Back up your keys (do this first!)
+1. Open the **Settings** tab inside the Blockchain app.
+2. Click **Back up your keys → Save keystore backup**.
+3. A verified copy of your keystore is saved to `Documents\LogosBackups`. Keep this backup safe offline.
+
+### 3. Enable Mining & Auto-claim (optional)
+1. Open the **Mining** tab.
+2. Pick how many **CPU threads** to dedicate (you can adjust this live with `-` / `+` and **Apply** without restarting the node).
+3. Click **Start mining** to begin searching for PoW tickets.
+4. Toggle **Auto-claim** on so earned tickets are claimed automatically before they expire.
+
+### 4. One-click updates
+Whenever a new Windows build is published:
+1. Open **Settings → About** inside the Blockchain app.
+2. Click **Update now** — the built-in updater downloads the signed release manifest, verifies its **RSA-3072** signature and package **SHA-256** checksums, cleanly stops Basecamp, updates the packages, and relaunches Basecamp.
+
+---
+
+## Manual / PowerShell Install (Advanced)
+
+Prefer running from PowerShell directly?
+
+```powershell
+# Run the installer script directly (installs Basecamp 0.4.2 if missing/older + both packages):
+powershell -ExecutionPolicy Bypass -File .\Install-LogosBlockchain.ps1
+
+# Or install already-downloaded .lgx files directly into Basecamp 0.4.2:
+powershell -ExecutionPolicy Bypass -File .\windows\Install-LgxDirect.ps1 `
+  -Module .\blockchain_module-0.4.4-windows-x86_64.lgx `
+  -Ui .\blockchain_ui-0.4.1-windows-x86_64.lgx
 ```
 
-2. Generate a new config using initial peers from the live testnet. See the [⚙️ Initialize Your Node](https://github.com/logos-blockchain/logos-blockchain/releases/latest#-initialize-your-node) section of the latest release notes
-> Note that what's shown in the release document is a CLI command.
-> For the UI's "Initial peers" field, strip everything but the peer addresses themselves (no quotes, brackets, or commas) and paste one per line.
-> 
-> Like so:
-> ```text
-> /ip4/203.0.113.10/udp/3000/quic-v1/p2p/12D3KooWh82pJGF9p7kpzb6eU326EFZf2cDnimbTFVeJtx1qtBmU
-> /ip4/203.0.113.10/udp/3001/quic-v1/p2p/12D3KooWNJAEqN76R7PwPfHt3oWb8R6cKvhgyxQdDn53jFrK6wFx
-> /ip4/203.0.113.10/udp/3002/quic-v1/p2p/12D3KooW7RJWhvQBQPEjJmki5fhBboGBWRJhmcFkMvrr4Fu3tMSJ
-> /ip4/203.0.113.10/udp/3003/quic-v1/p2p/12D3KooW5EdynMEiYSyiWAH9GpcbHpeUzeSQF9ZY6q4x8AhBskUf
-> ```
+Full technical details (ports, mining threads, stake ageing, troubleshooting, and building from source): **[WINDOWS.md](WINDOWS.md)**.
 
-3. Start the node and let it sync. Track progress:
+---
 
-```bash
-watch -n1 'curl -s localhost:8080/cryptarchia/info'
-```
+## Verification & Security
 
-Compare the `height` with the [block explorer](https://testnet.blockchain.logos.co/web/explorer/).
+- Every release includes a **`SHA256SUMS`** file and a cryptographically signed **`logos-blockchain-update.json` + `.sig`** manifest (RSA-3072 SHA-256).
+- Both `.lgx` packages are signed with the maintainer's Ed25519 key (`yayguru`, `https://github.com/yayguru`) and can be checked with `lgx verify`.
+- Never trust `.lgx` packages from unknown signers, and never share your `user_config.yaml` or keystore files.
 
-4. Request funds from the [faucet](https://testnet.blockchain.logos.co/web/faucet/) — copy one of the keys from the UI and paste it there.
+---
 
-5. Once synced, refresh your balance to see your funds.
+<details>
+<summary>Upstream Developer Documentation</summary>
 
-Leaving the node running for ~3.5 hours allows your tokens to age and become eligible for consensus participation (automatic).
+A QML + C++ backend UI module for the [Logos](https://logos.co) platform that provides a graphical interface to control and monitor the Logos blockchain node. Built with [`logos-module-builder`](https://github.com/logos-co/logos-module-builder) using the `mkLogosQmlModule` pattern (QML frontend + C++ backend with Qt Remote Objects).
 
-For a video walkthrough, see this [recording](https://drive.google.com/file/d/1hw6rQZnuka3Y_JBpUz0WyLXglTSPiZEc/view?usp=drive_link).
-
-## How to Run
-
-### Standalone (recommended for development)
-
-```bash
-# Run directly
-nix run
-
-# With local workspace overrides
-nix run --override-input liblogos_blockchain_module path:../logos-blockchain-module \
-        --override-input liblogos_blockchain_module/logos-module-builder path:../logos-module-builder
-```
-
-### In Basecamp
-
-```bash
-# Build LGX
-nix build .#lgx
-
-# Install into Basecamp's plugin directory
-lgpm --ui-plugins-dir ~/Library/Application\ Support/Logos/LogosBasecampDev/plugins \
-     install --file result/*.lgx
-```
-
-Or from the workspace:
-
-```bash
-ws bundle logos-blockchain-ui --auto-local
-```
-
-### Build Targets
-
-```bash
-nix build            # default — combined plugin + QML output
-nix build .#lgx      # .lgx package for distribution
-nix build .#install  # lgpm-installed output (modules/ + plugins/)
-nix run              # standalone app with blockchain module
-nix develop          # enter development shell
-```
-
-## Module Structure
-
-```
-logos-blockchain-ui/
-├── flake.nix                       # mkLogosQmlModule
-├── metadata.json                   # Module config (ui_qml type)
-├── CMakeLists.txt                  # logos_module() macro
-└── src/
-    ├── BlockchainBackend.rep       # RemoteObject interface
-    ├── BlockchainBackend.h/cpp     # Business logic (extends BlockchainBackendSimpleSource)
-    ├── BlockchainPlugin.h/cpp      # Thin plugin entry point
-    ├── BlockchainPluginInterface.h # Plugin interface marker
-    ├── AccountsModel.h/cpp         # QAbstractListModel for accounts
-    ├── LogModel.h/cpp              # QAbstractListModel for logs
-    └── qml/
-        └── BlockchainView.qml     # QML frontend (+ sub-views)
-```
-
-## Configuration
-
-### Blockchain Node Configuration
-
-- **Via UI**: Enter the config path in the "Config Path" field
-- **Via Environment Variable**: Set `LB_CONFIG_PATH` to your configuration file path
-
-### QML Hot Reload
-
-During development, set the environment variable to load QML from disk:
-
-```bash
-export BLOCKCHAIN_UI_QML_PATH=/path/to/logos-blockchain-ui/src/qml
-```
-
-## Dependencies
-
-| Dependency | Purpose |
-|---|---|
-| Qt6 Core, Gui, RemoteObjects, Declarative | UI framework + IPC |
-| [`logos-module-builder`](https://github.com/logos-co/logos-module-builder) | Build system (mkLogosQmlModule) |
-| [`logos-blockchain-module`](https://github.com/logos-blockchain/logos-blockchain-module) | Blockchain backend module |
-
-## Related Repositories
-
-| Repository | Role |
-|---|---|
-| [`logos-blockchain-module`](https://github.com/logos-blockchain/logos-blockchain-module) | Blockchain backend — this UI's required dependency |
-| [`logos-module-builder`](https://github.com/logos-co/logos-module-builder) | Module build system |
-| [`logos-liblogos`](https://github.com/logos-co/logos-liblogos) | Logos Core platform |
+</details>

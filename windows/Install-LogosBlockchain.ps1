@@ -4,7 +4,7 @@
 
 .DESCRIPTION
   1. Installs the newest Logos Basecamp for Windows that this build was tested with (official
-     logos-co setup, sha256-pinned; 0.4.2-rc.1 at the time of writing) if Basecamp is missing or
+     logos-co setup, sha256-pinned; 0.4.2 at the time of writing) if Basecamp is missing or
      OLDER (an older Basecamp is upgraded in place; user directories are kept). A Basecamp that
      is the same or NEWER is never touched: this script never downgrades or reinstalls it.
      With -Latest it asks GitHub for the newest Windows setup of logos-co/logos-basecamp instead
@@ -54,9 +54,9 @@ $Packages = @(
 )
 $Basecamp = @{
   # Newest Windows Basecamp this build was tested with (packages load by direct install, update path works).
-  Version = '0.4.2-rc.1'
-  Url    = 'https://github.com/logos-co/logos-basecamp/releases/download/pre-release-488dfe4-1610/logos-basecamp-0.4.2-rc.1-x86_64-setup.exe'
-  Sha256 = 'e1ac503d84b064fc5d5e47f884ab97f7d1f2e9788f655a18b406a4ee9183fadb'
+  Version = '0.4.2'
+  Url    = 'https://github.com/logos-co/logos-basecamp/releases/download/0.4.2/logos-basecamp-0.4.2-x86_64-setup.exe'
+  Sha256 = 'ddedbfd0d31f3c4f87d859f50aab303e234382a3f1f79c4f3deb1736eafe7208'
   Exe    = (Join-Path $env:LOCALAPPDATA 'Programs\Logos Basecamp\bin\LogosBasecamp.exe')
 }
 # The official setup installs to "%LOCALAPPDATA%\Programs\Logos Basecamp"; prefer the location it registered.
