@@ -309,7 +309,9 @@ Rectangle {
     // a second node. Not a watchdog: it acts only when the UI is (re)loaded.
     Settings {
         id: resumeStore
-        location: StandardPaths.writableLocation(StandardPaths.AppConfigLocation) + "/blockchain_ui_resume.ini"
+        location: (root.backend && root.backend.resumeSettingsPath && root.backend.resumeSettingsPath.length > 0)
+            ? root.backend.resumeSettingsPath
+            : StandardPaths.writableLocation(StandardPaths.AppConfigLocation) + "/blockchain_ui_resume.ini"
         category: "AutoResume"
         property bool enabled: true
         property bool nodeWanted: false
@@ -336,6 +338,10 @@ Rectangle {
             && (root.backend.status === BlockchainBackend.NotStarted
                 || root.backend.status === BlockchainBackend.Stopped)
 
+        function normPath(p) {
+            return String(p || "").replace(/\\/g, "/").trim()
+        }
+
         // Hands the same switch to the module (windows.11+), which then keeps
         // the node across UI reinstalls and restarts it when it is loaded.
         function syncModuleAutostart() {
@@ -355,8 +361,8 @@ Rectangle {
                 return
             // Only the config the node last ran with. A changed or newly
             // generated config is the user's business, not ours.
-            if (resumeStore.configPath.length === 0
-                    || root.backend.userConfig !== resumeStore.configPath)
+            if (normPath(resumeStore.configPath).length === 0
+                    || normPath(root.backend.userConfig) !== normPath(resumeStore.configPath))
                 return
             if (root.backend.configState === BlockchainBackend.ConfigStale
                     || root.backend.configState === BlockchainBackend.ConfigUnreadable)
@@ -488,7 +494,7 @@ Rectangle {
                 _d.loadPowConfig()
                 _d.refreshLez()
                 resumeStore.nodeWanted = true
-                resumeStore.configPath = root.backend.userConfig
+                resumeStore.configPath = resume.normPath(root.backend.userConfig)
                 if (resume.note.indexOf("Resuming") === 0)
                     resume.note = resumeStore.miningWanted ? qsTr("Node resumed; mining resumes once synced.") : qsTr("Node resumed.")
             }

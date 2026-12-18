@@ -24,5 +24,9 @@ T '0.4.1-windows.1 vs 0.4.1-windows.2 = banner'           (Offered '0.4.1-window
 T 'older base 0.3.5 vs 0.4.0-windows.1 = banner'          (Offered '0.3.5-windows.17' 'v0.4.0-windows.1') $true
 T 'unparsable installed = banner as before'               (Offered 'dev' 'v0.4.0-windows.5') $true
 T 'unparsable release = banner as before'                 (Offered '0.4.0-windows.6' 'latest') $true
+T '0.4.1-windows.5 vs v0.4.1-windows.4 = no banner'       (Offered '0.4.1-windows.5' 'v0.4.1-windows.4') $false
+T '0.4.1-windows.5 vs v0.4.1-windows.5 = no banner'       (Offered '0.4.1-windows.5' 'v0.4.1-windows.5') $false
+T '0.4.1-windows.5 vs v0.4.1-windows.6 = banner'          (Offered '0.4.1-windows.5' 'v0.4.1-windows.6') $true
+T '0.4.4+windows.1 vs v0.4.4-windows.1 = no banner'       (Offered '0.4.4+windows.1' 'v0.4.4-windows.1') $false
 T 'compare words'                                         ((Compare-UiBuild '0.4.0-windows.6' 'v0.4.0-windows.5'), (Compare-UiBuild '0.4.0-windows.5' 'v0.4.0-windows.6'), (Compare-UiBuild '0.4.0-windows.6' 'v0.4.0-windows.6') -join ',') 'newer,older,equal'
 if ($fails) { "FAILED ($fails)"; exit 1 } else { 'ALL PASS' }

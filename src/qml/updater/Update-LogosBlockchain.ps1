@@ -85,7 +85,7 @@ function Fetch([string]$url, [string]$dest) {
 # Compares "0.4.0-windows.N" builds with a release tag "v0.4.0-windows.N".
 # 'newer' / 'equal' / 'older': the installed build against the release; 'unknown' when either does not parse.
 function Compare-UiBuild([string]$installed, [string]$release) {
-  $re = '^v?(\d+)\.(\d+)\.(\d+)-windows\.(\d+)$'
+  $re = '^v?(\d+)\.(\d+)\.(\d+)[-+]windows\.(\d+)$'
   $a = [regex]::Match(([string]$installed).Trim(), $re); $b = [regex]::Match(([string]$release).Trim(), $re)
   if (-not $a.Success -or -not $b.Success) { return 'unknown' }
   for ($i = 1; $i -le 4; $i++) {

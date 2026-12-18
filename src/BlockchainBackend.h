@@ -172,6 +172,7 @@ private:
     // A node the module kept running while this UI was reloaded: take it over
     // instead of offering Start Node for a node that is already up.
     void adoptRunningNode();
+    void completeNodeAdoption(const QString& configPath);
     bool m_moduleAutostart = false; // last known module autostart flag (set/get)
     QString m_lezRpcUrl = QStringLiteral("https://testnet.lez.logos.co/");
     // windows.15: LEZ version of the RPC in use ("0.3" / "0.4"), probed once per URL.
@@ -395,6 +396,9 @@ private:
     // The status poll only runs once the node reaches Running, so without this
     // a module that dies mid-start is never contradicted by anything.
     QTimer* m_livenessTimer = nullptr;
+    QTimer* m_adoptTimer = nullptr;
+    bool m_adoptPollInFlight = false;
+    bool m_autostartQueried = false;
     // Consecutive probe misses. Reset by a successful probe and by any block
     // arriving, since a module pushing blocks is alive whatever the probe says.
     int m_livenessMisses = 0;

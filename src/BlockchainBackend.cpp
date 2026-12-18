@@ -978,6 +978,11 @@ BlockchainBackend::BlockchainBackend(LogosAPI* logosAPI, QObject* parent)
     setUseGeneratedConfig(false);
     setConfigState(ConfigUnknown);
     const QString stateDir = userDirStateDir();
+    if (!stateDir.isEmpty()) {
+        QDir().mkpath(stateDir);
+        setResumeSettingsPath(
+            QUrl::fromLocalFile(QDir(stateDir).filePath(QStringLiteral("resume.ini"))).toString());
+    }
     if (!stateDir.isEmpty())
         QDir().mkpath(stateDir);
     setGeneratedUserConfigPath(
@@ -1278,14 +1283,6 @@ BlockchainBackend::BlockchainBackend(LogosAPI* logosAPI, QObject* parent)
         m_blockchainClient->onEvent(
             replica, "processedBlock",
             [this](const QString&, const QVariantList& data) {
-                // The module subscribes to this stream only after start() has
-                // returned, so anything arriving on it while we still believe we
-                // are Starting is proof the call finished — whatever became of
-                // its reply. This is what keeps a start that outran its deadline
-                // from leaving the node up and the UI stuck on "Bootstrapping".
-                if (status() == Starting)
-                    setStatus(Running);
-
                 const QString raw = data.isEmpty() ? QString() : data.first().toString();
                 // The stream reports its own end exactly once, as the JSON
                 // literal `null`. It cannot be resubscribed without restarting
@@ -1295,6 +1292,16 @@ BlockchainBackend::BlockchainBackend(LogosAPI* logosAPI, QObject* parent)
                     setBlockStreamEnded(true);
                     return;
                 }
+                // The module subscribes to this stream only after start() has
+                // returned, so anything arriving on it while we still believe we
+                // are Starting is proof the call finished — whatever became of
+                // its reply. If we are still NotStarted (e.g. module autostart
+                // brought the node up after the initial check), adopt it now so
+                // the UI never stays stuck on "Not started" while blocks arrive.
+                if (status() == Starting)
+                    setStatus(Running);
+                else if (status() == NotStarted)
+                    completeNodeAdoption(QString());
                 // A module pushing blocks is alive, whatever the liveness probe
                 // makes of it. The probe can only ask the transport; this is the
                 // module itself doing work, so it outranks a missed probe and
@@ -1327,9 +1334,43 @@ BlockchainBackend::BlockchainBackend(LogosAPI* logosAPI, QObject* parent)
     }
 
 
+    m_adoptTimer = new QTimer(this);
+    m_adoptTimer->setInterval(2500);
+    connect(m_adoptTimer, &QTimer::timeout, this, &BlockchainBackend::adoptRunningNode);
+    connect(this, &BlockchainBackendSimpleSource::statusChanged, this, [this]() {
+        if (status() == NotStarted) {
+            if (!m_adoptTimer->isActive())
+                m_adoptTimer->start();
+        } else {
+            m_adoptTimer->stop();
+        }
+    });
+
     QTimer::singleShot(0, this, &BlockchainBackend::adoptRunningNode);
+    if (status() == NotStarted)
+        m_adoptTimer->start();
 
     qDebug() << "BlockchainBackend: initialized";
+}
+
+void BlockchainBackend::completeNodeAdoption(const QString& cfg)
+{
+    if (status() != NotStarted)
+        return;
+    qDebug() << "BlockchainBackend: adopting running node" << cfg;
+    if (userConfig().isEmpty() && !cfg.isEmpty())
+        setUserConfig(cfg);
+    setNodeModuleReachable(true);
+    setLastErrorMessage(QString());
+    setConfigState(ConfigOk);
+    setStatus(Running);
+    QPointer<BlockchainBackend> self(this);
+    QTimer::singleShot(500, this, [self]() {
+        if (!self)
+            return;
+        self->refreshAccounts();
+        self->seedAutoClaimFromConfig();
+    });
 }
 
 void BlockchainBackend::adoptRunningNode()
@@ -1337,21 +1378,29 @@ void BlockchainBackend::adoptRunningNode()
     if (!m_blockchainClient || !moduleIsAlive())
         return;
     QPointer<BlockchainBackend> self(this);
-    m_blockchainClient->invokeRemoteMethodAsync(
-        BLOCKCHAIN_MODULE_NAME, QStringLiteral("autostart_get"), QVariantList{},
-        [self](QVariant reply) {
-            const LogosResult r = result::toLogosResult(reply);
-            if (self && r.success)
-                self->m_moduleAutostart = QJsonDocument::fromJson(r.value.toString().toUtf8())
-                                              .object().value(QStringLiteral("enabled")).toBool();
-        },
-        Timeout(5000));
-    if (status() != NotStarted)
+    if (!m_autostartQueried) {
+        m_blockchainClient->invokeRemoteMethodAsync(
+            BLOCKCHAIN_MODULE_NAME, QStringLiteral("autostart_get"), QVariantList{},
+            [self](QVariant reply) {
+                const LogosResult r = result::toLogosResult(reply);
+                if (self && r.success) {
+                    self->m_autostartQueried = true;
+                    self->m_moduleAutostart = QJsonDocument::fromJson(r.value.toString().toUtf8())
+                                                  .object().value(QStringLiteral("enabled")).toBool();
+                }
+            },
+            Timeout(5000));
+    }
+    if (status() != NotStarted || m_adoptPollInFlight)
         return;
+    m_adoptPollInFlight = true;
     m_blockchainClient->invokeRemoteMethodAsync(
         BLOCKCHAIN_MODULE_NAME, QStringLiteral("node_status"), QVariantList{},
         [self](QVariant reply) {
-            if (!self || self->status() != NotStarted)
+            if (!self)
+                return;
+            self->m_adoptPollInFlight = false;
+            if (self->status() != NotStarted)
                 return;
             const LogosResult r = result::toLogosResult(reply);
             if (!r.success)
@@ -1359,20 +1408,7 @@ void BlockchainBackend::adoptRunningNode()
             const QJsonObject o = QJsonDocument::fromJson(r.value.toString().toUtf8()).object();
             if (!o.value(QStringLiteral("running")).toBool())
                 return;
-            const QString cfg = o.value(QStringLiteral("config_path")).toString();
-            qDebug() << "BlockchainBackend: the node kept running across the UI reload; adopting it" << cfg;
-            if (self->userConfig().isEmpty() && !cfg.isEmpty())
-                self->setUserConfig(cfg);
-            self->setNodeModuleReachable(true);
-            self->setLastErrorMessage(QString());
-            self->setConfigState(ConfigOk);
-            self->setStatus(Running);
-            QTimer::singleShot(500, self.data(), [self]() {
-                if (!self)
-                    return;
-                self->refreshAccounts();
-                self->seedAutoClaimFromConfig();
-            });
+            self->completeNodeAdoption(o.value(QStringLiteral("config_path")).toString());
         },
         Timeout(5000));
 }
@@ -1877,6 +1913,13 @@ void BlockchainBackend::loadLezChannelId(const QVariantMap& metadata)
 void BlockchainBackend::setModuleContext(const QString& modulePath)
 {
     m_modulePath = modulePath;
+    const QString userDir = basecampUserDir();
+    if (!userDir.isEmpty()) {
+        const QString stateDir = QDir(userDir).filePath(QStringLiteral("BlockchainUI"));
+        QDir().mkpath(stateDir);
+        setResumeSettingsPath(
+            QUrl::fromLocalFile(QDir(stateDir).filePath(QStringLiteral("resume.ini"))).toString());
+    }
     if (modulePath.isEmpty()) {
         qWarning() << "BlockchainBackend: no module path from the host, so"
                    << "metadata.json cannot be read: first-run Quick start and"
@@ -5532,7 +5575,7 @@ QVariantMap BlockchainBackend::lezSendStatus(QString txHash)
 
 // ---- windows.16: accounts, receive, about ------------------------------------
 
-static const char* const kUiBuild = "0.4.1-windows.3";
+static const char* const kUiBuild = "0.4.1-windows.5";
 static const char* const kModuleMin = "0.4.0-windows.1";
 
 QVariantMap BlockchainBackend::createAccount(QString title)

@@ -305,6 +305,9 @@ class BlockchainBackend
     // checking updater script with -CheckOnly in the background and publishes
     // its verdict here: { status: idle|checking|current|available|error|started,
     //   release, notes, packages: ["name version"], error }.
+    // Per-user-dir path to resume.ini (inside <userDir>/BlockchainUI/) so
+    // multiple Basecamp --user-dir instances never overwrite each other's resume state.
+    PROP(QString resumeSettingsPath READONLY)
     PROP(QVariantMap updateState READONLY)
     SLOT(QVariantMap checkForUpdate())
     // Opens the updater in its own window: it verifies the signed release,
