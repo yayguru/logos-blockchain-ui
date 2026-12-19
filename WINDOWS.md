@@ -61,7 +61,7 @@ section 2 for you — see [One-click installer](#one-click-installer).
    On Basecamp 0.4.2, steps 2–3 are refused (see the note above). Unpack the files instead, with Basecamp closed:
 
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File .\windows\Install-LgxDirect.ps1 -UserDir "$env:LOCALAPPDATA\LogosBlockchain\basecamp" -ModuleLgx .\blockchain_module-0.4.2-windows-x86_64.lgx -UiLgx .\blockchain_ui-0.4.1-windows-x86_64.lgx
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\windows\Install-LgxDirect.ps1 -UserDir "$env:APPDATA\Logos\LogosBasecamp" -ModuleLgx .\blockchain_module-0.4.4-windows-x86_64.lgx -UiLgx .\blockchain_ui-0.4.1-windows-x86_64.lgx
    ```
 
 ## 3. First start
@@ -180,12 +180,12 @@ It needs *Resume after restart* to be on (the default) for the node to come back
 ## One-click installer
 
 `Install-LogosBlockchain.cmd` (inside `LogosBlockchain-installer-windows.zip` on the UI release, source in `windows/`):
-installs the newest tested Basecamp (0.4.2-rc.1; official setup, pinned sha256) if Basecamp is missing or older, and leaves a Basecamp that is
+installs the newest tested Basecamp (0.4.2; official setup, pinned sha256) if Basecamp is missing or older, and leaves a Basecamp that is
 the same or newer alone (it never downgrades or reinstalls it). It then downloads both packages and checks their sha256,
-writes them straight into the user folders (the same layout as Basecamp's **Reinstall**, and the only way that works on Basecamp 0.4.2), backs up older copies to `<user dir>\backups\`,
-adds a *Logos Blockchain* desktop shortcut and starts Basecamp. Close Basecamp first.
-It never creates keys and never touches Basecamp's trusted-publisher list.
-Options: `-UserDir <dir>`, `-ModuleLgx <file>` / `-UiLgx <file>`, `-Latest` (ask GitHub for the newest Basecamp Windows setup; used only if newer than the tested one and GitHub lists its sha256), `-DryRun`, `-NoLaunch`, `-NoShortcut`.
+writes them straight into Logos Basecamp's standard default profile (`%APPDATA%\Logos\LogosBasecamp\modules\` and `plugins\`, the same layout as Basecamp's **Reinstall**, and the only way that works on Basecamp 0.4.2), backs up older copies to `<user dir>\backups\`,
+and starts official Logos Basecamp normally (no extra desktop folders or custom shortcuts). Close Basecamp first.
+It never creates keys, never touches `module_data` / wallets / configs, and never touches Basecamp's trusted-publisher list.
+Options: `-UserDir <dir>`, `-ModuleLgx <file>` / `-UiLgx <file>`, `-Latest` (ask GitHub for the newest Basecamp Windows setup; used only if newer than the tested one and GitHub lists its sha256), `-DryRun`, `-NoLaunch`.
 
 Signer key (both packages):
 `did:jwk:eyJjcnYiOiJFZDI1NTE5Iiwia3R5IjoiT0tQIiwieCI6InRpMUIwVG5nODRHTU5wTThCOXNsZmZUSmdJWVJMWHlsNVppOFBiQ2daMW8ifQ`

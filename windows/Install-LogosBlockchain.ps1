@@ -1,28 +1,31 @@
 <#
 .SYNOPSIS
-  One-click setup of the Logos Blockchain node + UI (unofficial Windows build) in Logos Basecamp.
+  One-click setup of the Logos Blockchain node + UI (Unofficial Windows build) in Logos Basecamp.
 
 .DESCRIPTION
   1. Installs the newest Logos Basecamp for Windows that this build was tested with (official
      logos-co setup, sha256-pinned; 0.4.2 at the time of writing) if Basecamp is missing or
-     OLDER (an older Basecamp is upgraded in place; user directories are kept). A Basecamp that
-     is the same or NEWER is never touched: this script never downgrades or reinstalls it.
+     OLDER (an older Basecamp is upgraded in place; existing profiles and data are kept). A
+     Basecamp that is the same or NEWER is never touched: this script never downgrades or
+     reinstalls it.
      With -Latest it asks GitHub for the newest Windows setup of logos-co/logos-basecamp instead
      (used only when it is newer than the tested one and GitHub publishes its sha256).
   2. Downloads blockchain_module and blockchain_ui (.lgx, sha256-pinned) from the GitHub release.
-  3. Unpacks them into a Basecamp user directory of their own, the same layout Basecamp's
+  3. Unpacks them directly into Logos Basecamp's standard user profile
+     (%APPDATA%\Logos\LogosBasecamp by default), using the same layout Basecamp's
      "Install Local Package" writes (a direct folder write, so it also works on Basecamp 0.4.2,
      whose Package Manager refuses these two package names because they are Logos catalogue
-     names). Nothing is added to Basecamp's trusted keyring.
-  4. Creates a desktop shortcut and starts Basecamp with that user directory.
-  In the Blockchain app, "Quick start" then writes the node config and starts the node.
-  From then on the module restarts the same node (and mining) by itself, also after
-  updates of the UI ("Resume after restart", on by default).
+     names). Existing module_data, wallets, configs, and other modules are never touched, and
+     nothing is added to Basecamp's trusted keyring.
+  4. Starts official Logos Basecamp normally (no extra desktop folders or custom shortcuts).
+  In the Blockchain app, "Quick start" writes the node config and starts the node (or keep
+  your existing config/wallet if upgrading in place). From then on the module restarts the same
+  node (and mining) by itself, also after updates of the UI ("Resume after restart", on by default).
 
-  It never generates keys or configs itself, never touches another Basecamp user
-  directory, and refuses to run while that Basecamp is open.
+  It never generates keys or configs itself, never touches module_data or wallets, and refuses
+  to run while Basecamp is open on the target profile.
 
-.PARAMETER UserDir   Basecamp user directory (default: %LOCALAPPDATA%\LogosBlockchain\basecamp).
+.PARAMETER UserDir   Optional custom Basecamp user directory (default: %APPDATA%\Logos\LogosBasecamp).
 .PARAMETER ModuleLgx Use this local blockchain_module .lgx instead of downloading (its sha256 must match).
 .PARAMETER UiLgx     Use this local blockchain_ui .lgx instead of downloading (its sha256 must match).
 .PARAMETER Latest    Resolve the newest Basecamp Windows setup from the GitHub releases API instead of using
@@ -30,18 +33,16 @@
 .PARAMETER DryRun    Check and unpack into a temp folder only; change nothing.
 .PARAMETER AssumeInstalledVersion  Only with -DryRun: pretend this Basecamp version is installed (to see the decision).
 .PARAMETER NoLaunch  Do not start Basecamp at the end.
-.PARAMETER NoShortcut Do not create the desktop shortcut.
 #>
 [CmdletBinding()]
 param(
-  [string]$UserDir = (Join-Path $env:LOCALAPPDATA 'LogosBlockchain\basecamp'),
+  [string]$UserDir = (Join-Path $env:APPDATA 'Logos\LogosBasecamp'),
   [string]$ModuleLgx = '',
   [string]$UiLgx = '',
   [switch]$Latest,
   [switch]$DryRun,
   [string]$AssumeInstalledVersion = '',
-  [switch]$NoLaunch,
-  [switch]$NoShortcut
+  [switch]$NoLaunch
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -128,12 +129,14 @@ function Fetch([string]$url, [string]$sha, [string]$dest) {
 
 if (-not [Environment]::Is64BitOperatingSystem) { Fail 'Windows x64 is required.' 2 }
 if ($Release -like '@*') { Fail 'This copy of the script has no pinned release. Use the one attached to a GitHub release.' 2 }
-$UserDir = [IO.Path]::GetFullPath($UserDir)
+$DefaultUserDir = [IO.Path]::GetFullPath((Join-Path $env:APPDATA 'Logos\LogosBasecamp')).TrimEnd('\')
+$UserDir = [IO.Path]::GetFullPath($UserDir).TrimEnd('\')
+$IsDefaultUserDir = ($UserDir.ToLower() -eq $DefaultUserDir.ToLower())
 $work = Join-Path $env:TEMP ('logos-blockchain-setup-' + $Release)
 New-Item -ItemType Directory -Force -Path $work | Out-Null
 
 Step "Logos Blockchain setup ($Release)$(if ($DryRun) { ' - dry run' })"
-Info ("Basecamp user directory: " + $UserDir)
+Info ("Basecamp profile: " + $UserDir + $(if ($IsDefaultUserDir) { ' (standard default)' } else { ' (custom -UserDir)' }))
 
 # ---- 1. Basecamp ----
 Step 'Logos Basecamp'
@@ -179,10 +182,14 @@ if (-not $needSetup) {
   if ($p.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $Basecamp.Exe)) { Fail ("Basecamp setup failed (exit {0}). Install it by hand from {1} and run this again." -f $p.ExitCode, $target.Url) 4 }
 }
 
-# ---- 2. refuse while this Basecamp runs ----
-$running = @(Get-CimInstance Win32_Process -Filter "Name='LogosBasecamp.exe'" -ErrorAction SilentlyContinue |
-  Where-Object { $_.CommandLine -and ($_.CommandLine -replace '/', '\').ToLower().Contains($UserDir.ToLower()) })
-if ($running.Count -gt 0 -and -not $DryRun) { Fail 'Basecamp is running with this user directory. Quit it (right-click the Basecamp icon next to the clock -> Quit) and run the setup again.' 5 }
+# ---- 2. refuse while Basecamp runs on this profile ----
+$running = @(Get-CimInstance Win32_Process -Filter "Name='LogosBasecamp.exe'" -ErrorAction SilentlyContinue | Where-Object {
+  $cmd = if ($_.CommandLine) { ($_.CommandLine -replace '/', '\').ToLower() } else { '' }
+  if ($cmd.Contains($UserDir.ToLower())) { return $true }
+  if ($IsDefaultUserDir -and ($cmd -notmatch '--user-dir')) { return $true }
+  return $false
+})
+if ($running.Count -gt 0 -and -not $DryRun) { Fail 'Logos Basecamp is running with this profile. Quit it (right-click the Basecamp icon next to the clock -> Quit) and run the setup again.' 5 }
 
 # ---- 3. packages ----
 Step 'Packages'
@@ -243,20 +250,12 @@ foreach ($pkg in $Packages) {
   Info ("installed " + $dest)
 }
 
-# ---- 5. shortcut + launch ----
-if (-not $NoShortcut) {
-  $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Logos Blockchain.lnk'
-  $sh = New-Object -ComObject WScript.Shell
-  $s = $sh.CreateShortcut($lnk)
-  $s.TargetPath = $Basecamp.Exe
-  $s.Arguments = ('--user-dir "{0}"' -f $UserDir)
-  $s.WorkingDirectory = Split-Path $Basecamp.Exe
-  $s.Description = 'Logos Basecamp with the Logos Blockchain node (unofficial Windows build)'
-  $s.Save()
-  Info ("shortcut " + $lnk)
-}
+# ---- 5. launch ----
 Step 'Done'
-Info 'Open the Blockchain app in Basecamp and press Quick start: it writes the node config and starts the node.'
-Info 'After that the node (and mining, once you start it) comes back by itself when Basecamp or the UI restarts.'
-if (-not $NoLaunch) { Start-Process -FilePath $Basecamp.Exe -ArgumentList ('--user-dir "{0}"' -f $UserDir) }
+Info 'Existing wallets, node configs, and module_data were left untouched.'
+Info 'Open the Blockchain app in Basecamp to use your existing node or press Quick start for a new one.'
+if (-not $NoLaunch) {
+  if ($IsDefaultUserDir) { Start-Process -FilePath $Basecamp.Exe }
+  else { Start-Process -FilePath $Basecamp.Exe -ArgumentList ('--user-dir "{0}"' -f $UserDir) }
+}
 exit 0

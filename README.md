@@ -86,7 +86,7 @@ If Logos Basecamp is currently running, close it cleanly so the Windows module f
 What the script does automatically:
 - Checks your installed Basecamp version (upgrades only if older than `0.4.2`; never downgrades).
 - Downloads `blockchain_module-0.4.4-windows-x86_64.lgx` and `blockchain_ui-0.4.1-windows-x86_64.lgx` and verifies their pinned **SHA-256** checksums.
-- Installs both packages directly into your Basecamp profile (`modules/` and `plugins/`), compatible with Basecamp `0.4.2`.
+- Installs both packages directly into your standard Logos Basecamp profile (`%APPDATA%\Logos\LogosBasecamp`, `modules/` and `plugins/`), compatible with Basecamp `0.4.2`, without creating extra profiles or desktop shortcuts — keeping your existing wallet, node config, and `module_data` untouched.
 
 > **Upgrading from an earlier `0.4.1-windows.3` or `0.4.1-windows.4` build?** Run the installer once for `v0.4.1-windows.5` (this release rotates the 1-click updater signing key). After that, future releases update with one click inside **Settings → About → Update now**.
 
