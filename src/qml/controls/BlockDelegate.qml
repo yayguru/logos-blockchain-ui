@@ -84,16 +84,23 @@ Rectangle {
         spacing: 0
 
         // ---- Summary row (always visible, toggles expansion) ----
-        Item {
+        AccessibleInteractiveArea {
             Layout.fillWidth: true
             Layout.preferredHeight: d.summaryHeight
-
-            TapHandler { onTapped: d.userExpanded = !d.expanded }
+            radius: Theme.spacing.radiusSmall
+            accessibleRole: Accessible.Button
+            accessibleName: d.isUnparsed
+                            ? qsTr("Unparsed block")
+                            : qsTr("Slot %1, %2 transactions")
+                                  .arg(model.slot || qsTr("?"))
+                                  .arg(model.txCount !== undefined ? String(model.txCount) : "0")
+            expandable: true
+            expanded: d.expanded
+            onClicked: d.userExpanded = !d.expanded
 
             // Cells sit flush (design has no inter-column gap); each insets its
             // own content by `rowPadding`, matching the header.
-            RowLayout {
-                anchors.fill: parent
+            contentItem: RowLayout {
                 spacing: 0
 
                 // The row runs at one size throughout (secondaryText, 12px);
@@ -239,17 +246,27 @@ Rectangle {
             }
 
             // Proof of leadership (collapsible sub-group)
-            RowLayout {
+            AccessibleInteractiveArea {
                 Layout.fillWidth: true
                 visible: !d.isUnparsed
-                spacing: Theme.spacing.small
-                LogosText {
-                    text: (d.proofExpanded ? "▾ " : "▸ ") + qsTr("Proof of leadership")
-                    font.pixelSize: Theme.typography.secondaryText
-                    font.bold: true
+                radius: Theme.spacing.radiusSmall
+                horizontalPadding: 4
+                verticalPadding: 2
+                accessibleRole: Accessible.Button
+                accessibleName: qsTr("Proof of leadership")
+                expandable: true
+                expanded: d.proofExpanded
+                onClicked: d.proofExpanded = !d.proofExpanded
+
+                contentItem: RowLayout {
+                    spacing: Theme.spacing.small
+                    LogosText {
+                        text: (d.proofExpanded ? "▾ " : "▸ ") + qsTr("Proof of leadership")
+                        font.pixelSize: Theme.typography.secondaryText
+                        font.bold: true
+                    }
+                    Item { Layout.fillWidth: true }
                 }
-                Item { Layout.fillWidth: true }
-                TapHandler { onTapped: d.proofExpanded = !d.proofExpanded }
             }
             ColumnLayout {
                 Layout.fillWidth: true
