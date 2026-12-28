@@ -75,6 +75,48 @@ function Verify-Sig([byte[]]$data, [byte[]]$sig) {
   try { $rsa.VerifyData($data, [Security.Cryptography.SHA256]::Create(), $sig) } catch { $false }
 }
 function Sha([string]$path) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLower() }
+function Assert-SafeArchive([string]$tarExe, [string]$archive, [int]$failCode = 5) {
+  $tv = @(& $tarExe -tvzf $archive)
+  if ($LASTEXITCODE -ne 0) { Fail ("could not inspect archive " + $archive) $failCode }
+  if ($tv.Count -eq 0) { Fail ("archive is empty: " + $archive) $failCode }
+  foreach ($raw in $tv) {
+    $line = [string]$raw -replace '\r$', ''
+    if ($line -notmatch '^[-d][rwxstST-]{9}') {
+      Fail ("archive contains disallowed entry type (symlink, hardlink, device, or FIFO) in {0}: {1}" -f $archive, $line) $failCode
+    }
+  }
+  $tz = @(& $tarExe -tzf $archive)
+  if ($LASTEXITCODE -ne 0) { Fail ("could not list archive members in " + $archive) $failCode }
+  if ($tz.Count -ne $tv.Count) { Fail ("archive listing mismatch in " + $archive) $failCode }
+  foreach ($raw in $tz) {
+    $member = [string]$raw -replace '\r$', ''
+    if ([string]::IsNullOrWhiteSpace($member)) { Fail ("archive contains empty member path in " + $archive) $failCode }
+    if ($member -match '[\x00-\x1f]') { Fail ("archive contains control character in member path in {0}: {1}" -f $archive, $member) $failCode }
+    if ($member -match '^[/\\]') { Fail ("archive contains absolute or UNC member path in {0}: {1}" -f $archive, $member) $failCode }
+    if ($member -match '^[A-Za-z]:' -or $member -match ':') { Fail ("archive contains drive-prefixed or colon member path in {0}: {1}" -f $archive, $member) $failCode }
+    $segs = $member -split '[/\\]'
+    if ($segs -contains '..') { Fail ("archive contains path traversal segment '..' in {0}: {1}" -f $archive, $member) $failCode }
+  }
+}
+function Assert-NoReparsePoints([string]$root, [int]$failCode = 5) {
+  $rootItem = Get-Item -LiteralPath $root -Force
+  if (($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+    Fail ("unsafe reparse point in staging directory: {0}" -f $root) $failCode
+  }
+  $queue = New-Object 'System.Collections.Generic.Queue[string]'
+  $queue.Enqueue($root)
+  while ($queue.Count -gt 0) {
+    $dir = $queue.Dequeue()
+    foreach ($item in @(Get-ChildItem -LiteralPath $dir -Force)) {
+      if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+        Fail ("archive extracted a reparse point (symlink/junction): {0}" -f $item.FullName) $failCode
+      }
+      if ($item.PSIsContainer) {
+        $queue.Enqueue($item.FullName)
+      }
+    }
+  }
+}
 function Fetch([string]$url, [string]$dest) {
   if ($url -notmatch $AllowedUrl) { throw "refused download location $url" }
   [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -168,10 +210,12 @@ foreach ($p in $todo) {
   if ((Get-Item -LiteralPath $file).Length -ne [int64]$p.size) { Fail ("{0}: wrong size" -f $p.name) 5 }
   $h = Sha $file
   if ($h -ne [string]$p.sha256) { Fail ("{0}: SHA-256 mismatch (got {1})" -f $p.name, $h) 5 }
+  Assert-SafeArchive $tar $file 5
   $x = Join-Path $stage $p.name
   New-Item -ItemType Directory -Force -Path $x | Out-Null
   & $tar -xzf $file -C $x
   if ($LASTEXITCODE -ne 0) { Fail ("could not unpack {0}" -f $p.name) 5 }
+  Assert-NoReparsePoints $x 5
   $pm = Get-Content -LiteralPath (Join-Path $x 'manifest.json') -Raw | ConvertFrom-Json
   if ($pm.name -ne $p.name) { Fail ("{0}: the package names {1}" -f $p.name, $pm.name) 5 }
   if ([string]$pm.hashes.root -ne [string]$p.root) { Fail ("{0}: package root hash does not match the signed manifest" -f $p.name) 5 }
