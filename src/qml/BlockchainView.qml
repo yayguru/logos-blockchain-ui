@@ -540,9 +540,17 @@ Rectangle {
         function lezSendPrepare(recipient, amount, key, cb) { call(function() { return root.backend.lezSendPrepare(recipient, amount, key) }, cb) }
         function lezSendSubmit(recipient, amount, key, maxFee, cb) { call(function() { return root.backend.lezSendSubmit(recipient, amount, key, maxFee) }, cb) }
         function lezSendStatus(hash, cb) { call(function() { return root.backend.lezSendStatus(hash) }, cb) }
-        // File size + image type (windows.13); ui_qml cannot stat files.
+        // Backend-mediated image file picker and handle-based inspection (ui_qml cannot stat files).
+        readonly property bool pickImageAvailable: !!(root.backend && typeof root.backend.pickImageFile === "function")
+        function pickImageFile(cb) { call(function() { return root.backend.pickImageFile() }, cb) }
+        readonly property bool registerImageAvailable: !!(root.backend && typeof root.backend.registerImageFile === "function")
+        function registerImageFile(path, cb) { call(function() { return root.backend.registerImageFile(path) }, cb) }
+        function releaseFileHandle(handle) {
+            if (root.backend && typeof root.backend.releaseFileHandle === "function")
+                root.backend.releaseFileHandle(handle || "")
+        }
         readonly property bool inspectAvailable: !!(root.backend && typeof root.backend.inspectFile === "function")
-        function inspectFile(path, cb) { call(function() { return root.backend.inspectFile(path) }, cb) }
+        function inspectFile(handle, cb) { call(function() { return root.backend.inspectFile(handle) }, cb) }
         readonly property bool imagePreviewAvailable: !!(root.backend && typeof root.backend.imagePreviewFromHex === "function")
         function imagePreview(hex, cb) { call(function() { return root.backend.imagePreviewFromHex(hex) }, cb) }
     }

@@ -241,9 +241,22 @@ class BlockchainBackend
     // pow_set_max_threads). "" = one thread per CPU. Older modules answer an
     // error, and the view falls back to writing the config.
     SLOT(QVariantMap powSetMaxThreads(QString maxThreads))
-    // Size and image type of a local file, for the inscription picker
-    // (ui_qml cannot stat files). { size, kind: png|jpeg|gif|webp|bmp|other }
-    SLOT(QVariantMap inspectFile(QString path))
+    // Backend-mediated image file picker for inscriptions: opens the OS file
+    // dialog in the backend and issues an opaque handle mapped to the canonical
+    // selected local file ({ handle, name }, { cancelled: true }, or
+    // { unavailable: true } when no native dialog is available).
+    SLOT(QVariantMap pickImageFile())
+    // Headless fallback when pickImageFile() is unavailable: approves a regular
+    // local image strictly inside allowlisted user media directories (no UNC,
+    // no traversal, no symlinks) and returns { handle, name }.
+    SLOT(QVariantMap registerImageFile(QString path))
+    // Releases an issued opaque file handle (or all handles when empty) so old
+    // handles cannot be replayed after the inscription view closes or resets.
+    SLOT(void releaseFileHandle(QString handle))
+    // Size and image type of a backend-approved file handle, for the inscription
+    // picker (ui_qml cannot stat files and may not supply raw paths).
+    // { size, kind: png|jpeg|gif|webp|bmp|other, name, width?, height?, previewUrl? }
+    SLOT(QVariantMap inspectFile(QString handle))
     // windows.13: an image inscription (hex) written to a small cache inside the
     // plugin folder, the only place the Basecamp sandbox lets QML load images from.
     SLOT(QVariantMap imagePreviewFromHex(QString hex))

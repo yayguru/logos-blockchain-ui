@@ -34,6 +34,7 @@
 #include <QJsonObject>
 #include <QDirIterator>
 #include <QDesktopServices>
+#include <QLibrary>
 #include <QProcess>
 #include <QSettings>
 #include <QBuffer>
@@ -49,6 +50,15 @@
 
 #include <algorithm>
 #include <limits>
+#include <vector>
+
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <commdlg.h>
+#endif
 
 const QString BlockchainBackend::BLOCKCHAIN_MODULE_NAME =
     QStringLiteral("blockchain_module");
@@ -139,14 +149,27 @@ static QString toLocalPath(const QString& pathInput)
     const QString trimmed = pathInput.trimmed();
     if (trimmed.isEmpty())
         return pathInput;
+    if (fileguard::isUnsafeNetworkOrDevicePath(trimmed.toStdString()))
+        return {};
     // A QML dialog answers with a URL (file:///C:/Users/... on Windows,
     // file:///home/... elsewhere). QUrl knows how to turn that into a local
-    // path, drive letter and percent-escapes included.
-    if (trimmed.startsWith(QStringLiteral("file:"), Qt::CaseInsensitive))
-        return QUrl(trimmed).toLocalFile();
+    // path, drive letter and percent-escapes included. Reject any file:// URL
+    // with a non-empty host (file://server/share/...) to block UNC requests.
+    if (trimmed.startsWith(QStringLiteral("file:"), Qt::CaseInsensitive)) {
+        const QUrl url(trimmed);
+        if (!url.isValid() || !url.host().isEmpty())
+            return {};
+        const QString local = url.toLocalFile();
+        if (local.isEmpty() || fileguard::isUnsafeNetworkOrDevicePath(local.toStdString()))
+            return {};
+        return QDir::fromNativeSeparators(local);
+    }
     // A plain path stays a path. QUrl::fromUserInput would read a relative or
     // not-yet-existing name ("keystore.yaml") as a web address and lose it.
-    return QDir::fromNativeSeparators(trimmed);
+    const QString normalized = QDir::fromNativeSeparators(trimmed);
+    if (fileguard::isUnsafeNetworkOrDevicePath(normalized.toStdString()))
+        return {};
+    return normalized;
 }
 
 // Under --user-dir (LOGOS_USER_DIR) everything this app saves stays in that
@@ -4431,6 +4454,28 @@ QVariantMap BlockchainBackend::invokeJsonMethod(const QString& method, const QVa
 
 QVariantMap BlockchainBackend::channelInscribe(QString requestJson)
 {
+    const QJsonDocument doc = QJsonDocument::fromJson(requestJson.toUtf8());
+    if (doc.isObject()) {
+        QJsonObject obj = doc.object();
+        if (obj.contains(QStringLiteral("payload_handle"))) {
+            const QString handle = obj.value(QStringLiteral("payload_handle")).toString().trimmed();
+            std::string canonicalUtf8;
+            std::string displayNameUtf8;
+            std::string errUtf8;
+            if (!m_approvedFiles.resolveHandle(handle.toStdString(), &canonicalUtf8, &displayNameUtf8, &errUtf8)) {
+                return result::toVariantMap(result::err(QString::fromStdString(errUtf8)));
+            }
+            const QString canonicalPath = QString::fromStdString(canonicalUtf8);
+            const QFileInfo fi(canonicalPath);
+            if (!fi.exists() || fi.isSymLink() || !fi.isFile() || fi.canonicalFilePath().isEmpty()) {
+                m_approvedFiles.releaseHandle(handle.toStdString());
+                return result::toVariantMap(result::err(QStringLiteral("Selected image is no longer a valid local file.")));
+            }
+            obj.remove(QStringLiteral("payload_handle"));
+            obj.insert(QStringLiteral("payload_path"), fi.canonicalFilePath());
+            requestJson = QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact));
+        }
+    }
     return invokeJsonMethod(QStringLiteral("channel_inscribe"), QVariantList{requestJson});
 }
 
@@ -4532,30 +4577,231 @@ QVariantMap BlockchainBackend::powSetMaxThreads(QString maxThreads)
     return invokeJsonMethod(QStringLiteral("pow_set_max_threads"), QVariantList{maxThreads.trimmed()});
 }
 
-QVariantMap BlockchainBackend::inspectFile(QString path)
+namespace {
+
+enum class NativePickerOutcome { Selected, Cancelled, Unavailable, Error };
+
+NativePickerOutcome openNativeImageDialog(QString* selectedPathOut, QString* errorOut)
 {
-    const QString local = toLocalPath(path.trimmed());
-    const QFileInfo fi(local.isEmpty() ? path.trimmed() : local);
-    if (!fi.exists() || !fi.isFile())
-        return result::toVariantMap(result::err(QStringLiteral("File not found.")));
-    QFile f(fi.absoluteFilePath());
+#ifdef Q_OS_WIN
+    QLibrary comdlg(QStringLiteral("comdlg32"));
+    using GetOpenFileNameWFn = BOOL(WINAPI*)(LPOPENFILENAMEW);
+    using CommDlgExtendedErrorFn = DWORD(WINAPI*)();
+    auto getOpenFileName = reinterpret_cast<GetOpenFileNameWFn>(comdlg.resolve("GetOpenFileNameW"));
+    auto commDlgError = reinterpret_cast<CommDlgExtendedErrorFn>(comdlg.resolve("CommDlgExtendedError"));
+    if (!getOpenFileName)
+        return NativePickerOutcome::Unavailable;
+
+    std::vector<wchar_t> fileBuf(32768, L'\0');
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = nullptr;
+    ofn.lpstrFilter =
+        L"Images (*.png;*.jpg;*.jpeg;*.gif;*.webp)\0*.png;*.jpg;*.jpeg;*.gif;*.webp\0\0";
+    ofn.nFilterIndex = 1;
+    ofn.lpstrFile = fileBuf.data();
+    ofn.nMaxFile = static_cast<DWORD>(fileBuf.size());
+    ofn.lpstrTitle = L"Select an image to inscribe";
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER
+                | OFN_NODEREFERENCELINKS;
+
+    if (getOpenFileName(&ofn)) {
+        *selectedPathOut = QString::fromWCharArray(fileBuf.data());
+        return NativePickerOutcome::Selected;
+    }
+    const DWORD errCode = commDlgError ? commDlgError() : 0;
+    if (errCode == 0)
+        return NativePickerOutcome::Cancelled;
+    if (errorOut)
+        *errorOut = QStringLiteral("Native file picker failed (error %1).").arg(errCode);
+    return NativePickerOutcome::Error;
+#elif defined(Q_OS_MACOS)
+    const QString osascript = QStandardPaths::findExecutable(QStringLiteral("osascript"));
+    if (osascript.isEmpty())
+        return NativePickerOutcome::Unavailable;
+    QProcess proc;
+    proc.start(osascript,
+               {QStringLiteral("-e"),
+                QStringLiteral(
+                    "POSIX path of (choose file with prompt \"Select an image to inscribe\" "
+                    "of type {\"public.png\", \"public.jpeg\", \"com.compuserve.gif\", \"org.webmproject.webp\"})")});
+    if (!proc.waitForStarted(5000))
+        return NativePickerOutcome::Unavailable;
+    if (!proc.waitForFinished(300000)) {
+        proc.kill();
+        if (errorOut)
+            *errorOut = QStringLiteral("File picker timed out.");
+        return NativePickerOutcome::Error;
+    }
+    if (proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0) {
+        *selectedPathOut = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
+        return selectedPathOut->isEmpty() ? NativePickerOutcome::Cancelled : NativePickerOutcome::Selected;
+    }
+    const QString stderrText = QString::fromUtf8(proc.readAllStandardError());
+    if (stderrText.contains(QStringLiteral("-128")))
+        return NativePickerOutcome::Cancelled;
+    if (errorOut)
+        *errorOut = QStringLiteral("Could not open the native file picker.");
+    return NativePickerOutcome::Error;
+#else
+    if (qEnvironmentVariable("DISPLAY").isEmpty() && qEnvironmentVariable("WAYLAND_DISPLAY").isEmpty())
+        return NativePickerOutcome::Unavailable;
+
+    const QString zenity = QStandardPaths::findExecutable(QStringLiteral("zenity"));
+    const QString kdialog = zenity.isEmpty() ? QStandardPaths::findExecutable(QStringLiteral("kdialog")) : QString();
+    if (zenity.isEmpty() && kdialog.isEmpty())
+        return NativePickerOutcome::Unavailable;
+
+    QProcess proc;
+    if (!zenity.isEmpty()) {
+        proc.start(zenity,
+                   {QStringLiteral("--file-selection"),
+                    QStringLiteral("--title=Select an image to inscribe"),
+                    QStringLiteral("--file-filter=Images | *.png *.jpg *.jpeg *.gif *.webp")});
+    } else {
+        proc.start(kdialog,
+                   {QStringLiteral("--getopenfilename"),
+                    QDir::homePath(),
+                    QStringLiteral("*.png *.jpg *.jpeg *.gif *.webp|Images")});
+    }
+    if (!proc.waitForStarted(5000))
+        return NativePickerOutcome::Unavailable;
+    if (!proc.waitForFinished(300000)) {
+        proc.kill();
+        if (errorOut)
+            *errorOut = QStringLiteral("File picker timed out.");
+        return NativePickerOutcome::Error;
+    }
+    if (proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0) {
+        *selectedPathOut = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
+        return selectedPathOut->isEmpty() ? NativePickerOutcome::Cancelled : NativePickerOutcome::Selected;
+    }
+    if (proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 1)
+        return NativePickerOutcome::Cancelled;
+    return NativePickerOutcome::Unavailable;
+#endif
+}
+
+std::vector<std::string> allowedFallbackImageDirs()
+{
+    std::vector<std::string> dirs;
+    const QStandardPaths::StandardLocation locations[] = {
+        QStandardPaths::PicturesLocation,
+        QStandardPaths::DownloadLocation,
+        QStandardPaths::DesktopLocation,
+        QStandardPaths::DocumentsLocation,
+    };
+    for (const auto loc : locations) {
+        for (const QString& dir : QStandardPaths::standardLocations(loc)) {
+            if (!dir.isEmpty())
+                dirs.push_back(dir.toStdString());
+        }
+    }
+    return dirs;
+}
+
+} // namespace
+
+QVariantMap BlockchainBackend::pickImageFile()
+{
+    QString selectedPath;
+    QString pickerErr;
+    const NativePickerOutcome outcome = openNativeImageDialog(&selectedPath, &pickerErr);
+    if (outcome == NativePickerOutcome::Cancelled) {
+        QVariantMap out;
+        out.insert(QStringLiteral("cancelled"), true);
+        return result::toVariantMap(LogosResult{true, out, QVariant()});
+    }
+    if (outcome == NativePickerOutcome::Unavailable) {
+        QVariantMap out;
+        out.insert(QStringLiteral("unavailable"), true);
+        return result::toVariantMap(LogosResult{true, out, QVariant()});
+    }
+    if (outcome == NativePickerOutcome::Error) {
+        return result::toVariantMap(
+            result::err(pickerErr.isEmpty() ? QStringLiteral("Could not open the file picker.") : pickerErr));
+    }
+
+    const QString local = toLocalPath(selectedPath);
+    if (local.isEmpty())
+        return result::toVariantMap(result::err(QStringLiteral("Remote, UNC, and device paths are not allowed.")));
+
+    const QFileInfo fi(local);
+    if (!fi.exists() || fi.isSymLink() || !fi.isFile() || fi.canonicalFilePath().isEmpty())
+        return result::toVariantMap(result::err(QStringLiteral("Selected path is not a regular local file.")));
+
+    std::string handleUtf8;
+    std::string nameUtf8;
+    std::string errUtf8;
+    if (!m_approvedFiles.issueHandle(fi.canonicalFilePath().toStdString(), &handleUtf8, &nameUtf8, &errUtf8))
+        return result::toVariantMap(result::err(QString::fromStdString(errUtf8)));
+
+    QVariantMap out;
+    out.insert(QStringLiteral("handle"), QString::fromStdString(handleUtf8));
+    out.insert(QStringLiteral("name"), QString::fromStdString(nameUtf8));
+    return result::toVariantMap(LogosResult{true, out, QVariant()});
+}
+
+QVariantMap BlockchainBackend::registerImageFile(QString path)
+{
+    const QString local = toLocalPath(path);
+    if (local.isEmpty())
+        return result::toVariantMap(result::err(QStringLiteral("File is not an approved local image.")));
+
+    const QFileInfo fi(local);
+    if (!fi.exists() || fi.isSymLink() || !fi.isFile() || fi.canonicalFilePath().isEmpty())
+        return result::toVariantMap(result::err(QStringLiteral("File is not an approved local image.")));
+
+    std::string handleUtf8;
+    std::string nameUtf8;
+    std::string errUtf8;
+    if (!m_approvedFiles.issueHandleFromAllowedDirs(
+            local.toStdString(), allowedFallbackImageDirs(), &handleUtf8, &nameUtf8, &errUtf8)) {
+        return result::toVariantMap(result::err(QString::fromStdString(errUtf8)));
+    }
+
+    QVariantMap out;
+    out.insert(QStringLiteral("handle"), QString::fromStdString(handleUtf8));
+    out.insert(QStringLiteral("name"), QString::fromStdString(nameUtf8));
+    return result::toVariantMap(LogosResult{true, out, QVariant()});
+}
+
+void BlockchainBackend::releaseFileHandle(QString handle)
+{
+    const QString trimmed = handle.trimmed();
+    if (trimmed.isEmpty())
+        m_approvedFiles.clearAll();
+    else
+        m_approvedFiles.releaseHandle(trimmed.toStdString());
+}
+
+QVariantMap BlockchainBackend::inspectFile(QString handle)
+{
+    std::string canonicalUtf8;
+    std::string displayNameUtf8;
+    std::string errUtf8;
+    if (!m_approvedFiles.resolveHandle(handle.toStdString(), &canonicalUtf8, &displayNameUtf8, &errUtf8))
+        return result::toVariantMap(result::err(QString::fromStdString(errUtf8)));
+
+    const QString canonicalPath = QString::fromStdString(canonicalUtf8);
+    const QFileInfo fi(canonicalPath);
+    if (!fi.exists() || fi.isSymLink() || !fi.isFile() || fi.canonicalFilePath().isEmpty()) {
+        m_approvedFiles.releaseHandle(handle.toStdString());
+        return result::toVariantMap(result::err(QStringLiteral("Selected file is no longer a valid local file.")));
+    }
+
+    QFile f(fi.canonicalFilePath());
     if (!f.open(QIODevice::ReadOnly))
         return result::toVariantMap(result::err(QStringLiteral("Cannot read the file.")));
     const QByteArray head = f.read(16);
-    QString kind = QStringLiteral("other");
-    if (head.startsWith("\x89PNG\r\n\x1a\n"))
-        kind = QStringLiteral("png");
-    else if (head.startsWith("\xff\xd8\xff"))
-        kind = QStringLiteral("jpeg");
-    else if (head.startsWith("GIF87a") || head.startsWith("GIF89a"))
-        kind = QStringLiteral("gif");
-    else if (head.size() >= 12 && head.startsWith("RIFF") && head.mid(8, 4) == "WEBP")
-        kind = QStringLiteral("webp");
-    else if (head.startsWith("BM"))
-        kind = QStringLiteral("bmp");
+    const std::string detected =
+        fileguard::detectImageKind(reinterpret_cast<const uint8_t*>(head.constData()),
+                                   static_cast<size_t>(head.size()));
+    const QString kind = detected.empty() ? QStringLiteral("other") : QString::fromStdString(detected);
     QVariantMap out;
     out.insert(QStringLiteral("size"), fi.size());
     out.insert(QStringLiteral("kind"), kind);
+    out.insert(QStringLiteral("name"), QString::fromStdString(displayNameUtf8));
     // A preview the QML sandbox can load: a copy inside the plugin folder
     // (file:// elsewhere and data: URLs are both blocked by Basecamp).
     if (kind != QLatin1String("other") && fi.size() > 0 && fi.size() <= 2 * 1024 * 1024) {
@@ -4575,18 +4821,14 @@ QVariantMap BlockchainBackend::inspectFile(QString path)
         if (!url.isEmpty())
             out.insert(QStringLiteral("previewUrl"), url);
     }
-    out.insert(QStringLiteral("path"), QDir::toNativeSeparators(fi.absoluteFilePath()));
     return result::toVariantMap(LogosResult{true, out, QVariant()});
 }
 
 static QString imageKindOf(const QByteArray& head)
 {
-    if (head.startsWith("\x89PNG\r\n\x1a\n")) return QStringLiteral("png");
-    if (head.startsWith("\xff\xd8\xff")) return QStringLiteral("jpeg");
-    if (head.startsWith("GIF87a") || head.startsWith("GIF89a")) return QStringLiteral("gif");
-    if (head.size() >= 12 && head.startsWith("RIFF") && head.mid(8, 4) == "WEBP") return QStringLiteral("webp");
-    if (head.startsWith("BM")) return QStringLiteral("bmp");
-    return {};
+    const std::string kind = fileguard::detectImageKind(
+        reinterpret_cast<const uint8_t*>(head.constData()), static_cast<size_t>(head.size()));
+    return QString::fromStdString(kind);
 }
 
 // Bounded: at most kMaxCachedImages files, oldest removed first. The folder is
@@ -4596,23 +4838,68 @@ QString BlockchainBackend::cacheImageBytes(const QByteArray& bytes, const QStrin
     constexpr int kMaxCachedImages = 48;
     if (m_modulePath.isEmpty() || bytes.isEmpty() || kind.isEmpty())
         return {};
-    QDir dir(m_modulePath);
-    if (!dir.mkpath(QStringLiteral("image-cache")) || !dir.cd(QStringLiteral("image-cache")))
+    const QString hashHex = QString::fromLatin1(
+        QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex().left(32));
+    std::string canonCacheDirUtf8;
+    std::string targetPathUtf8;
+    std::string errUtf8;
+    if (!fileguard::validateCacheTarget(m_modulePath.toStdString(),
+                                        kind.toStdString(),
+                                        hashHex.toStdString(),
+                                        &canonCacheDirUtf8,
+                                        &targetPathUtf8,
+                                        &errUtf8)) {
         return {};
-    const QString ext = kind == QLatin1String("jpeg") ? QStringLiteral("jpg") : kind;
-    const QString name = QString::fromLatin1(
-        QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex().left(32)) + QLatin1Char('.') + ext;
-    const QString path = dir.filePath(name);
-    if (!QFileInfo::exists(path)) {
-        QFile out(path);
-        if (!out.open(QIODevice::WriteOnly) || out.write(bytes) != bytes.size())
-            return {};
-        out.close();
-        const QFileInfoList all = dir.entryInfoList(QDir::Files, QDir::Time);  // newest first
-        for (int i = kMaxCachedImages; i < all.size(); ++i)
-            QFile::remove(all.at(i).absoluteFilePath());
     }
-    return QUrl::fromLocalFile(path).toString();
+
+    const QString canonCacheDir = QString::fromStdString(canonCacheDirUtf8);
+    const QString path = QString::fromStdString(targetPathUtf8);
+    const std::filesystem::path canonCacheFs = std::filesystem::u8path(canonCacheDirUtf8);
+
+    const QFileInfo existingFi(path);
+    if (existingFi.isSymLink())
+        return {};
+
+    if (!existingFi.exists()) {
+        QFile out(path);
+        // NewOnly fails if a file or symlink already exists, preventing symlink-following races.
+        if (!out.open(QIODevice::WriteOnly | QIODevice::NewOnly))
+            return {};
+        out.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+        if (out.write(bytes) != bytes.size()) {
+            out.close();
+            QFile::remove(path);
+            return {};
+        }
+        out.close();
+
+        const QFileInfo writtenFi(path);
+        const QString writtenCanon = writtenFi.canonicalFilePath();
+        if (writtenFi.isSymLink() || !writtenFi.isFile() || writtenCanon.isEmpty()
+            || !fileguard::isPathStrictlyInsideDir(std::filesystem::u8path(writtenCanon.toStdString()), canonCacheFs)) {
+            QFile::remove(path);
+            return {};
+        }
+
+        const QDir dir(canonCacheDir);
+        const QFileInfoList all = dir.entryInfoList(QDir::Files | QDir::NoSymLinks, QDir::Time);  // newest first
+        for (int i = kMaxCachedImages; i < all.size(); ++i) {
+            const QFileInfo& entry = all.at(i);
+            const QString entryCanon = entry.canonicalFilePath();
+            if (!entry.isSymLink() && !entryCanon.isEmpty()
+                && fileguard::isPathStrictlyInsideDir(std::filesystem::u8path(entryCanon.toStdString()), canonCacheFs)) {
+                QFile::remove(entryCanon);
+            }
+        }
+        return QUrl::fromLocalFile(writtenCanon).toString();
+    }
+
+    const QString existingCanon = existingFi.canonicalFilePath();
+    if (!existingFi.isFile() || existingCanon.isEmpty()
+        || !fileguard::isPathStrictlyInsideDir(std::filesystem::u8path(existingCanon.toStdString()), canonCacheFs)) {
+        return {};
+    }
+    return QUrl::fromLocalFile(existingCanon).toString();
 }
 
 QVariantMap BlockchainBackend::imagePreviewFromHex(QString hex)
