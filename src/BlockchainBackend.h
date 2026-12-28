@@ -2,6 +2,7 @@
 #define BLOCKCHAIN_BACKEND_H
 
 class QNetworkAccessManager;
+class QNetworkReply;
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QHash>
@@ -9,11 +10,16 @@ class QNetworkAccessManager;
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
+#include <QPointer>
 #include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QVariantList>
 #include <QVariantMap>
+#include <QVector>
+
+#include <functional>
+#include <memory>
 
 #include "rep_BlockchainBackend_source.h"
 
@@ -135,6 +141,13 @@ public slots:
     QVariantMap lezSendPrepare(QString recipient, QString amount, QString key) override;
     QVariantMap lezSendSubmit(QString recipient, QString amount, QString key, QString maxFee) override;
     QVariantMap lezSendStatus(QString txHash) override;
+    void lezNetworkAsync(QString requestId) override;
+    void lezSetRpcUrlAsync(QString requestId, QString url) override;
+    void lezGetAccountBalanceAsync(QString requestId, QString accountBase58) override;
+    void lezDepositRecipientAsync(QString requestId, QString recipient) override;
+    void lezSendPrepareAsync(QString requestId, QString recipient, QString amount, QString key) override;
+    void lezSendSubmitAsync(QString requestId, QString recipient, QString amount, QString key, QString maxFee) override;
+    void lezSendStatusAsync(QString requestId, QString txHash) override;
     QVariantMap createAccount(QString title) override;
     QVariantMap setAccountLabel(QString address, QString label) override;
     QVariantMap qrMatrix(QString text) override;
@@ -179,13 +192,32 @@ private:
     QString m_lezVersion;
     QString m_lezVersionUrl;
     QString m_lezRpcChannelId;
+    // Cached getZoneId per RPC URL (64-char hex).
+    QString m_lezZoneId;
+    QString m_lezZoneIdUrl;
+    int m_lezRpcTimeoutMs = 15000;
     // windows.5: the LEZ 0.4 deposit format is only used once recent deposits on
     // the chain show it is the one the live sequencer credits.
     qint64 m_lezFormatOkUntilMs = 0;
     qint64 m_lezFormatBadUntilMs = 0;
     QString m_lezFormatWhy;
+    // Non-blocking LEZ RPC cancellation token, in-flight batch coalescing, and active reply tracking.
+    struct LezCancelToken;
+    struct LezNetworkBatch;
+    struct LezFormatBatch;
+    using LezRpcCallback = std::function<void(bool ok, const QJsonObject& reply,
+                                              const QByteArray& raw, const QString& error)>;
+    std::shared_ptr<LezNetworkBatch> m_lezNetworkBatch;
+    std::shared_ptr<LezFormatBatch> m_lezFormatBatch;
+    QVector<QPointer<QNetworkReply>> m_lezActiveReplies;
+    QString m_lezPrepareReqId;
+    std::shared_ptr<LezCancelToken> m_lezPrepareCancel;
+    QString m_lezDepositReqId;
+    std::shared_ptr<LezCancelToken> m_lezDepositCancel;
+    void abortAllLezReplies();
+    void lezNetworkFetch(std::function<void(const QVariantMap&)> callback);
     // 1 confirmed, 0 not (why), -1 still reading deposits from the chain (why = progress).
-    int lezDepositFormatState(QString* why);
+    void lezDepositFormatStateAsync(std::function<void(int state, const QString& why)> callback);
     // windows.6: LEZ 0.4 bridge deposits on final L1 blocks, account id ->
     // key commitment, so a deposit can credit any account that was credited
     // through the bridge before, without its public key. Filled in the
@@ -205,11 +237,15 @@ private:
     [[nodiscard]] quint64 lezIndexFloor(quint64 lib) const;
     [[nodiscard]] QString lezIndexProgressText() const;
     // getAccount on the LEZ RPC: 1 the account exists, 0 it does not (null), -1 error.
-    int lezAccountExists(const QString& accountBase58, QString* error);
+    void lezAccountExistsAsync(const QString& accountBase58,
+                               const std::shared_ptr<LezCancelToken>& cancel,
+                               std::function<void(int exists, const QString& error)> callback);
     // windows.8: one checked LEZ public send, built but not signed (see .cpp).
     struct LezSendPlan;
-    bool lezSendPlan(const QString& recipient, const QString& amount, const QString& key,
-                     LezSendPlan* plan, QVariantMap* out, QString* error);
+    void lezSendPlanAsync(const QString& recipient, const QString& amount, const QString& key,
+                          const std::shared_ptr<LezCancelToken>& cancel,
+                          std::function<void(bool ok, const LezSendPlan& plan,
+                                             QVariantMap out, const QString& error)> callback);
     QString m_lezSentHash;      // last send this session, until LEZ has it
     QString m_lezSentNonce;     // sender nonce it used
     bool m_lezSendBusy = false;
@@ -217,8 +253,10 @@ private:
     QString lezAccountIdText(const std::array<uint8_t, 32>& xonly) const;
     [[nodiscard]] QString lezRpcUrl() const;
     static bool lezRpcUrlAllowed(const QString& text);
-    bool lezRpc(const QString& method, const QJsonArray& params,
-                QJsonObject* reply, QByteArray* raw, QString* error);
+    void lezRpcAsync(const QString& method, const QJsonArray& params,
+                     const std::shared_ptr<LezCancelToken>& cancel,
+                     LezRpcCallback callback,
+                     const QString& urlOverride = QString());
     // The plugin folder from the host (setModuleContext). Image previews are
     // cached under it because the QML sandbox only loads files from there.
     QString m_modulePath;

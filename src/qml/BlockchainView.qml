@@ -505,6 +505,7 @@ Rectangle {
         }
         function onUserConfigChanged() { _d.loadPowConfig(); _d.refreshLez() }
         function onNodeKeystorePathChanged() { _d.refreshLez() }
+        function onLezRequestFinished(requestId, result) { chainReader.handleLezResult(requestId, result) }
     }
 
     // Read-only chain access for the wallet's tracker and inscription history.
@@ -526,20 +527,93 @@ Rectangle {
         // The node's own record of a transaction (mempool or chain); no block, no hash in the answer.
         function tx(hash, cb) { call(function() { return root.backend.getTransaction(hash) }, cb) }
         // LEZ balances through the backend (windows.11+): C++ may use the
-        // network, ui_qml may not. Absent on older backends.
-        readonly property bool lezAvailable: !!(root.backend && typeof root.backend.lezGetAccountBalance === "function")
-        function lezBalance(account, cb) { call(function() { return root.backend.lezGetAccountBalance(account) }, cb) }
+        // network, ui_qml may not. Absent on older backends. Prefers non-blocking
+        // async slots + lezRequestFinished when available, falling back to legacy
+        // slots on older backends.
+        property int _lezSeq: 0
+        property var _lezPending: ({})
+        property var _lezBackendRef: root.backend
+        on_LezBackendRefChanged: if (!_lezBackendRef) failPendingLez(qsTr("Not connected to the blockchain module."))
+        function _lezHasAsync(name) {
+            return !!(root.backend && typeof root.backend[name] === "function")
+        }
+        function _lezCallAsync(startFn, cb) {
+            if (!root.backend) { cb(false, qsTr("Not connected to the blockchain module.")); return }
+            var id = "lez-" + (++_lezSeq)
+            _lezPending[id] = cb
+            try {
+                startFn(id)
+            } catch (e) {
+                delete _lezPending[id]
+                cb(false, String(e.message || e))
+            }
+        }
+        function handleLezResult(requestId, r) {
+            var cb = _lezPending[requestId]
+            if (!cb) return
+            delete _lezPending[requestId]
+            if (r && r.success) cb(true, r.value)
+            else cb(false, r && r.error ? String(r.error) : qsTr("No answer."))
+        }
+        function failPendingLez(reason) {
+            var map = _lezPending
+            _lezPending = ({})
+            for (var id in map) {
+                if (Object.prototype.hasOwnProperty.call(map, id) && typeof map[id] === "function")
+                    map[id](false, reason)
+            }
+        }
+        readonly property bool lezAvailable: !!(root.backend && (typeof root.backend.lezGetAccountBalanceAsync === "function"
+                                                                  || typeof root.backend.lezGetAccountBalance === "function"))
+        function lezBalance(account, cb) {
+            if (_lezHasAsync("lezGetAccountBalanceAsync"))
+                _lezCallAsync(function(id) { root.backend.lezGetAccountBalanceAsync(id, account) }, cb)
+            else
+                call(function() { return root.backend.lezGetAccountBalance(account) }, cb)
+        }
         // LEZ 0.4 deposit recipient (windows.15): public key or own account id
         // -> { public_key, account_id, metadata_base58 }.
-        readonly property bool lezRecipientAvailable: !!(root.backend && typeof root.backend.lezDepositRecipient === "function")
-        function lezRecipient(text, cb) { call(function() { return root.backend.lezDepositRecipient(text) }, cb) }
-        function lezNetwork(cb) { call(function() { return root.backend.lezNetwork() }, cb) }
-        function lezSetRpcUrl(url, cb) { call(function() { return root.backend.lezSetRpcUrl(url) }, cb) }
+        readonly property bool lezRecipientAvailable: !!(root.backend && (typeof root.backend.lezDepositRecipientAsync === "function"
+                                                                           || typeof root.backend.lezDepositRecipient === "function"))
+        function lezRecipient(text, cb) {
+            if (_lezHasAsync("lezDepositRecipientAsync"))
+                _lezCallAsync(function(id) { root.backend.lezDepositRecipientAsync(id, text) }, cb)
+            else
+                call(function() { return root.backend.lezDepositRecipient(text) }, cb)
+        }
+        function lezNetwork(cb) {
+            if (_lezHasAsync("lezNetworkAsync"))
+                _lezCallAsync(function(id) { root.backend.lezNetworkAsync(id) }, cb)
+            else
+                call(function() { return root.backend.lezNetwork() }, cb)
+        }
+        function lezSetRpcUrl(url, cb) {
+            if (_lezHasAsync("lezSetRpcUrlAsync"))
+                _lezCallAsync(function(id) { root.backend.lezSetRpcUrlAsync(id, url) }, cb)
+            else
+                call(function() { return root.backend.lezSetRpcUrl(url) }, cb)
+        }
         // LEZ public send (UI windows.8): own LEZ account -> any LEZ public account.
-        readonly property bool lezSendAvailable: !!(root.backend && typeof root.backend.lezSendPrepare === "function")
-        function lezSendPrepare(recipient, amount, key, cb) { call(function() { return root.backend.lezSendPrepare(recipient, amount, key) }, cb) }
-        function lezSendSubmit(recipient, amount, key, maxFee, cb) { call(function() { return root.backend.lezSendSubmit(recipient, amount, key, maxFee) }, cb) }
-        function lezSendStatus(hash, cb) { call(function() { return root.backend.lezSendStatus(hash) }, cb) }
+        readonly property bool lezSendAvailable: !!(root.backend && (typeof root.backend.lezSendPrepareAsync === "function"
+                                                                      || typeof root.backend.lezSendPrepare === "function"))
+        function lezSendPrepare(recipient, amount, key, cb) {
+            if (_lezHasAsync("lezSendPrepareAsync"))
+                _lezCallAsync(function(id) { root.backend.lezSendPrepareAsync(id, recipient, amount, key) }, cb)
+            else
+                call(function() { return root.backend.lezSendPrepare(recipient, amount, key) }, cb)
+        }
+        function lezSendSubmit(recipient, amount, key, maxFee, cb) {
+            if (_lezHasAsync("lezSendSubmitAsync"))
+                _lezCallAsync(function(id) { root.backend.lezSendSubmitAsync(id, recipient, amount, key, maxFee) }, cb)
+            else
+                call(function() { return root.backend.lezSendSubmit(recipient, amount, key, maxFee) }, cb)
+        }
+        function lezSendStatus(hash, cb) {
+            if (_lezHasAsync("lezSendStatusAsync"))
+                _lezCallAsync(function(id) { root.backend.lezSendStatusAsync(id, hash) }, cb)
+            else
+                call(function() { return root.backend.lezSendStatus(hash) }, cb)
+        }
         // File size + image type (windows.13); ui_qml cannot stat files.
         readonly property bool inspectAvailable: !!(root.backend && typeof root.backend.inspectFile === "function")
         function inspectFile(path, cb) { call(function() { return root.backend.inspectFile(path) }, cb) }
