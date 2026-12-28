@@ -195,20 +195,20 @@ ColumnLayout {
     }
 
     // ---- Search ----
-    RowLayout {
-        Layout.fillWidth: true
-        spacing: Theme.spacing.small
-
-        Shortcut {
-            id: searchShortcut
-            sequence: "Ctrl+K"
-            context: Qt.WindowShortcut
-            enabled: root.visible
-            onActivated: {
-                idField.textInput.forceActiveFocus()
-                idField.textInput.selectAll()
-            }
+    Shortcut {
+        id: searchShortcut
+        sequence: "Ctrl+K"
+        context: Qt.WindowShortcut
+        enabled: root.visible
+        onActivated: {
+            idField.textInput.forceActiveFocus()
+            idField.textInput.selectAll()
         }
+    }
+
+    LabeledField {
+        label: qsTr("Block ID or transaction hash")
+        targetControl: idField
 
         LogosSearchBar {
             id: idField

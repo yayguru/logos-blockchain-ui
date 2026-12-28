@@ -420,12 +420,60 @@ LogosFrame {
             Layout.fillWidth: true
             columns: 2
             columnSpacing: Theme.spacing.small
-            rowSpacing: Theme.spacing.tiny
-            LogosTextField { id: tTx; objectName: "lezTrackTx"; Layout.fillWidth: true; Layout.columnSpan: 2; placeholderText: qsTr("Deposit tx hash (64 hex)") }
-            LogosTextField { id: tAmt; objectName: "lezTrackAmount"; Layout.fillWidth: true; placeholderText: qsTr("Amount in base units") }
-            LogosTextField { id: tAcc; objectName: "lezTrackAccount"; Layout.fillWidth: true; placeholderText: qsTr("LEZ account (base58)") }
-            LogosTextField { id: tSlot; objectName: "lezTrackSlot"; Layout.fillWidth: true; Layout.columnSpan: root.lezAuto ? 1 : 2; placeholderText: qsTr("L1 slot of the block (Explorer shows it)") }
-            LogosTextField { id: tBase; objectName: "lezTrackBaseline"; visible: root.lezAuto; Layout.fillWidth: true; placeholderText: qsTr("LEZ balance before (optional)") }
+            rowSpacing: Theme.spacing.small
+
+            LabeledField {
+                Layout.columnSpan: 2
+                label: qsTr("Deposit tx hash")
+                LogosTextField {
+                    id: tTx
+                    objectName: "lezTrackTx"
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Deposit tx hash (64 hex)")
+                }
+            }
+
+            LabeledField {
+                label: qsTr("Amount (base units)")
+                LogosTextField {
+                    id: tAmt
+                    objectName: "lezTrackAmount"
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Amount in base units")
+                }
+            }
+
+            LabeledField {
+                label: qsTr("LEZ account")
+                LogosTextField {
+                    id: tAcc
+                    objectName: "lezTrackAccount"
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("LEZ account (base58)")
+                }
+            }
+
+            LabeledField {
+                Layout.columnSpan: root.lezAuto ? 1 : 2
+                label: qsTr("L1 block slot")
+                LogosTextField {
+                    id: tSlot
+                    objectName: "lezTrackSlot"
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("L1 slot of the block (Explorer shows it)")
+                }
+            }
+
+            LabeledField {
+                visible: root.lezAuto
+                label: qsTr("LEZ balance before (optional)")
+                LogosTextField {
+                    id: tBase
+                    objectName: "lezTrackBaseline"
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("LEZ balance before (optional)")
+                }
+            }
         }
         LogosButton {
             objectName: "lezTrackAdd"

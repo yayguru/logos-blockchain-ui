@@ -15,8 +15,13 @@ LogosComboBox {
     id: root
 
     property string address: ""
+    property string accessibleLabel: ""
+    property Item accessibleLabelledBy: null
 
     signal picked(string address)
+
+    Accessible.name: root.accessibleLabel.length > 0 ? root.accessibleLabel : root.placeholderText
+    Accessible.labelledBy: root.accessibleLabelledBy
 
     textRole: "label"
     valueRole: "address"

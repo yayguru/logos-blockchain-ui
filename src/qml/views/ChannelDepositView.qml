@@ -303,6 +303,7 @@ ColumnLayout {
         id: picker
         Layout.fillWidth: true
         model: root.accountRows
+        accessibleLabel: placeholderText
         implicitHeight: 40
         background: Rectangle {
             radius: Theme.spacing.radiusSmall
@@ -325,12 +326,6 @@ ColumnLayout {
                 balance: root.balanceOf(modelData.address)
             }
         }
-    }
-
-    component FieldLabel: LogosText {
-        Layout.fillWidth: true
-        font.pixelSize: Theme.typography.secondaryText
-        color: Theme.palette.textSecondary
     }
 
     NodeOffNotice {
@@ -383,18 +378,21 @@ ColumnLayout {
                 wrapMode: Text.WordWrap
             }
 
-            FieldLabel { text: qsTr("Deposit from") }
+            LabeledField {
+                label: qsTr("Deposit from")
 
-            AccountPicker {
-                objectName: "depositSourcePicker"
-                placeholderText: qsTr("Choose an account")
-                address: d.selectedAddress
-                onPicked: function(address) {
-                    d.selectedAddress = address
-                    if (address.length === 0)
-                        d.clearNotes()
-                    else
-                        d.loadNotesFor(address)
+                AccountPicker {
+                    objectName: "depositSourcePicker"
+                    accessibleLabel: qsTr("Deposit from")
+                    placeholderText: qsTr("Choose an account")
+                    address: d.selectedAddress
+                    onPicked: function(address) {
+                        d.selectedAddress = address
+                        if (address.length === 0)
+                            d.clearNotes()
+                        else
+                            d.loadNotesFor(address)
+                    }
                 }
             }
 
@@ -415,34 +413,31 @@ ColumnLayout {
                 width: fieldsScroll.availableWidth
                 spacing: Theme.spacing.medium
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Theme.spacing.medium
+                LabeledField {
+                    label: qsTr("Channel ID hex")
+                    labelColor: Theme.palette.text
+                    labelTrailing: [
+                        LogosCheckbox {
+                            id: lezChannelCheck
+                            Layout.alignment: Qt.AlignVCenter
+                            visible: root.lezChannelId.length > 0
+                            text: qsTr("LEZ testnet")
+                            font.pixelSize: Theme.typography.secondaryText
+                            // Clears on the way out: the operator unticked to supply
+                            // their own channel, and leaving the preset behind would
+                            // show a value the tick says is not in use.
+                            onToggled: channelIdField.text = checked ? root.lezChannelId : ""
+                        }
+                    ]
 
-                    LogosText {
-                        text: qsTr("Channel ID hex")
-                        font.pixelSize: Theme.typography.secondaryText
-                    }
-                    Item { Layout.fillWidth: true }
-                    LogosCheckbox {
-                        id: lezChannelCheck
-                        Layout.alignment: Qt.AlignVCenter
-                        visible: root.lezChannelId.length > 0
-                        text: qsTr("LEZ testnet")
-                        font.pixelSize: Theme.typography.secondaryText
-                        // Clears on the way out: the operator unticked to supply
-                        // their own channel, and leaving the preset behind would
-                        // show a value the tick says is not in use.
-                        onToggled: channelIdField.text = checked ? root.lezChannelId : ""
-                    }
-                }
-                LogosTextField {
-                    id: channelIdField
-                    Layout.fillWidth: true
-                    placeholderText: qsTr("64 hex characters")
-                    readOnly: lezChannelCheck.checked
-                    validator: RegularExpressionValidator {
-                        regularExpression: d.addressHexRegExp
+                    LogosTextField {
+                        id: channelIdField
+                        Layout.fillWidth: true
+                        placeholderText: qsTr("64 hex characters")
+                        readOnly: lezChannelCheck.checked
+                        validator: RegularExpressionValidator {
+                            regularExpression: d.addressHexRegExp
+                        }
                     }
                 }
                 LogosText {
@@ -456,34 +451,26 @@ ColumnLayout {
                     wrapMode: Text.WordWrap
                 }
 
-                FieldLabel { text: qsTr("Change goes to") }
-                AccountPicker {
-                    objectName: "depositChangeKeyPicker"
-                    placeholderText: qsTr("Choose an account")
-                    address: d.changeKey
-                    onPicked: function(address) { d.changeKey = address }
+                LabeledField {
+                    label: qsTr("Change goes to")
+
+                    AccountPicker {
+                        objectName: "depositChangeKeyPicker"
+                        accessibleLabel: qsTr("Change goes to")
+                        placeholderText: qsTr("Choose an account")
+                        address: d.changeKey
+                        onPicked: function(address) { d.changeKey = address }
+                    }
                 }
 
-                FieldLabel { text: qsTr("Accounts funding the gas fee") }
-
-                LogosText {
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    text: qsTr("Add one or more accounts. The node draws the transaction "
-                               + "fee from them.")
-                    font.pixelSize: Theme.typography.secondaryText
-                    color: Theme.palette.textSecondary
-                    wrapMode: Text.WordWrap
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Theme.spacing.small
+                LabeledField {
+                    label: qsTr("Accounts funding the gas fee")
 
                     AccountComboBox {
                         id: fundingPicker
                         objectName: "depositFundingPicker"
                         Layout.fillWidth: true
+                        accessibleLabel: qsTr("Accounts funding the gas fee")
                         placeholderText: qsTr("Account…")
                         model: root.accountRows
                         address: d.pendingFundingKey
@@ -499,6 +486,16 @@ ColumnLayout {
                             d.pendingFundingKey = ""
                         }
                     }
+                }
+
+                LogosText {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    text: qsTr("Add one or more accounts. The node draws the transaction "
+                               + "fee from them.")
+                    font.pixelSize: Theme.typography.secondaryText
+                    color: Theme.palette.textSecondary
+                    wrapMode: Text.WordWrap
                 }
 
                 LogosFrame {
@@ -567,14 +564,15 @@ ColumnLayout {
                     }
                 }
 
-                LogosText {
-                    text: qsTr("Max tx fee")
-                    font.pixelSize: Theme.typography.secondaryText
-                }
-                LogosTextField {
-                    id: maxFeeField
-                    Layout.fillWidth: true
-                    placeholderText: qsTr("Maximum transaction fee (%1), e.g. 0.00001 or 0,00001").arg(Units.SYMBOL)
+                LabeledField {
+                    label: qsTr("Max tx fee")
+                    labelColor: Theme.palette.text
+
+                    LogosTextField {
+                        id: maxFeeField
+                        Layout.fillWidth: true
+                        placeholderText: qsTr("Maximum transaction fee (%1), e.g. 0.00001 or 0,00001").arg(Units.SYMBOL)
+                    }
                 }
                 LogosText {
                     readonly property var pa: Units.parseAmount(maxFeeField.text)
@@ -587,14 +585,15 @@ ColumnLayout {
                     wrapMode: Text.WordWrap
                 }
 
-                LogosText {
-                    text: qsTr("Metadata (base58, optional)")
-                    font.pixelSize: Theme.typography.secondaryText
-                }
-                LogosTextField {
-                    id: metadataField
-                    Layout.fillWidth: true
-                    placeholderText: qsTr("Base58-encoded metadata bytes")
+                LabeledField {
+                    label: qsTr("Metadata (base58, optional)")
+                    labelColor: Theme.palette.text
+
+                    LogosTextField {
+                        id: metadataField
+                        Layout.fillWidth: true
+                        placeholderText: qsTr("Base58-encoded metadata bytes")
+                    }
                 }
                 LogosText {
                     Layout.fillWidth: true
@@ -628,13 +627,10 @@ ColumnLayout {
                     wrapMode: Text.WordWrap
                 }
 
-                LogosText {
-                    text: qsTr("Optional tip hex (leave empty for current tip)")
-                    font.pixelSize: Theme.typography.secondaryText
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Theme.spacing.small
+                LabeledField {
+                    label: qsTr("Optional tip hex (leave empty for current tip)")
+                    labelColor: Theme.palette.text
+
                     LogosTextField {
                         id: tipField
                         Layout.fillWidth: true

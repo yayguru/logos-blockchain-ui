@@ -292,10 +292,10 @@ ColumnLayout {
                 color: Theme.palette.textSecondary
             }
 
-            LogosText { text: qsTr("Channel key file"); color: Theme.palette.text }
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Theme.spacing.small
+            LabeledField {
+                label: qsTr("Channel key file")
+                labelColor: Theme.palette.text
+
                 LogosTextField {
                     id: keyPathField
                     Layout.fillWidth: true
@@ -323,18 +323,26 @@ ColumnLayout {
                 }
             }
 
-            LogosText { text: qsTr("Channel id (optional; default is LXM1 of the channel key)"); color: Theme.palette.text }
-            LogosTextField {
-                id: channelIdField
-                Layout.fillWidth: true
-                placeholderText: "64 hex characters"
+            LabeledField {
+                label: qsTr("Channel id (optional; default is LXM1 of the channel key)")
+                labelColor: Theme.palette.text
+
+                LogosTextField {
+                    id: channelIdField
+                    Layout.fillWidth: true
+                    placeholderText: "64 hex characters"
+                }
             }
 
-            LogosText { text: qsTr("Parent message id (optional; default is the channel tip or root)"); color: Theme.palette.text }
-            LogosTextField {
-                id: parentField
-                Layout.fillWidth: true
-                placeholderText: "64 hex characters"
+            LabeledField {
+                label: qsTr("Parent message id (optional; default is the channel tip or root)")
+                labelColor: Theme.palette.text
+
+                LogosTextField {
+                    id: parentField
+                    Layout.fillWidth: true
+                    placeholderText: "64 hex characters"
+                }
             }
 
             RowLayout {
@@ -356,18 +364,23 @@ ColumnLayout {
                 }
             }
 
-            LogosTextArea {
-                id: textArea
-                Layout.fillWidth: true
-                Layout.preferredHeight: 140
+            LabeledField {
                 visible: d.mode === 0
-                placeholderText: qsTr("Text to write on-chain")
-                wrapMode: TextEdit.Wrap
+                label: qsTr("Text to inscribe")
+
+                LogosTextArea {
+                    id: textArea
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 140
+                    placeholderText: qsTr("Text to write on-chain")
+                    wrapMode: TextEdit.Wrap
+                }
             }
 
-            RowLayout {
-                Layout.fillWidth: true
+            LabeledField {
                 visible: d.mode === 1
+                label: qsTr("File to inscribe")
+
                 LogosTextField {
                     id: filePathField
                     Layout.fillWidth: true
@@ -385,8 +398,9 @@ ColumnLayout {
                 Layout.fillWidth: true
                 visible: d.mode === 2
                 spacing: Theme.spacing.small
-                RowLayout {
-                    Layout.fillWidth: true
+                LabeledField {
+                    label: qsTr("Image to inscribe")
+
                     LogosTextField {
                         objectName: "imagePathField"
                         Layout.fillWidth: true
@@ -474,30 +488,38 @@ ColumnLayout {
                 }
             }
 
-            LogosText { text: qsTr("Fee paid from"); color: Theme.palette.text }
-            LogosComboBox {
-                id: fundingCombo
-                Layout.fillWidth: true
-                implicitHeight: 40
-                // Use the published accountRows list (address/label), not a freshly
-                // allocated string array. Rebuilding a string model on every
-                // accountRows publish (balance refresh) resets currentIndex to -1,
-                // so Estimate thought no funding account was selected and never
-                // called the module.
-                model: root.accountRows
-                textRole: "label"
-                valueRole: "address"
-                onModelChanged: {
-                    if (count > 0 && currentIndex < 0)
-                        currentIndex = 0
+            LabeledField {
+                label: qsTr("Fee paid from")
+                labelColor: Theme.palette.text
+
+                LogosComboBox {
+                    id: fundingCombo
+                    Layout.fillWidth: true
+                    implicitHeight: 40
+                    // Use the published accountRows list (address/label), not a freshly
+                    // allocated string array. Rebuilding a string model on every
+                    // accountRows publish (balance refresh) resets currentIndex to -1,
+                    // so Estimate thought no funding account was selected and never
+                    // called the module.
+                    model: root.accountRows
+                    textRole: "label"
+                    valueRole: "address"
+                    onModelChanged: {
+                        if (count > 0 && currentIndex < 0)
+                            currentIndex = 0
+                    }
                 }
             }
 
-            LogosText { text: qsTr("Max fee (optional)"); color: Theme.palette.text }
-            LogosTextField {
-                id: maxFeeField
-                Layout.fillWidth: true
-                placeholderText: qsTr("Automatic: twice the estimate. Or type a limit in %1, e.g. 0.00001").arg(Units.SYMBOL)
+            LabeledField {
+                label: qsTr("Max fee (optional)")
+                labelColor: Theme.palette.text
+
+                LogosTextField {
+                    id: maxFeeField
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Automatic: twice the estimate. Or type a limit in %1, e.g. 0.00001").arg(Units.SYMBOL)
+                }
             }
             LogosText {
                 visible: maxFeeField.text.trim().length > 0
@@ -542,8 +564,14 @@ ColumnLayout {
             RowLayout {
                 visible: d.estimatedFee.length > 0
                 spacing: Theme.spacing.small
-                LogosSwitch { id: confirmBox; checked: false }
+                LogosSwitch {
+                    id: confirmBox
+                    checked: false
+                    Accessible.labelledBy: confirmLabel
+                    Accessible.name: confirmLabel.text
+                }
                 LogosText {
+                    id: confirmLabel
                     Accessible.name: text
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap

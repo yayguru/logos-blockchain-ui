@@ -46,6 +46,7 @@ LogosFrame {
                     spacing: Theme.spacing.small
 
                     LogosText {
+                        id: choiceTitle
                         text: root.title
                         color: Theme.palette.text
                         font.pixelSize: Theme.typography.primaryText
@@ -75,6 +76,8 @@ LogosFrame {
                 objectName: "choiceIndicator"
                 Layout.alignment: Qt.AlignVCenter
                 checked: root.selected
+                Accessible.labelledBy: choiceTitle
+                Accessible.name: root.title
             }
         }
 

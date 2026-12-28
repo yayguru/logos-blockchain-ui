@@ -6,6 +6,7 @@ import QtQuick.Layouts
 import Logos.Theme
 import Logos.Controls
 
+import "../controls"
 import "infoContent.js" as InfoContent
 import "powDefaults.js" as PowDefaults
 
@@ -121,12 +122,14 @@ ColumnLayout {
         Layout.fillWidth: true
         spacing: Theme.spacing.small
         LogosText {
+            id: searchThreadsLabel
             text: qsTr("Search threads")
             font.pixelSize: Theme.typography.secondaryText
             color: Theme.palette.textSecondary
         }
         Item { Layout.fillWidth: true }
         LogosText {
+            id: autoThreadsLabel
             text: qsTr("Auto")
             font.pixelSize: Theme.typography.secondaryText
             color: Theme.palette.textSecondary
@@ -134,13 +137,17 @@ ColumnLayout {
         LogosSwitch {
             objectName: "powAutoThreadsSwitch"
             checked: d.autoThreads
+            Accessible.labelledBy: autoThreadsLabel
+            Accessible.name: qsTr("Auto search threads")
             onToggled: d.autoThreads = checked
         }
         LogosTextField {
             id: maxThreadsField
             objectName: "powMaxThreadsField"
-            Layout.preferredWidth: 90.
+            Layout.preferredWidth: 90
             visible: !d.autoThreads
+            Accessible.labelledBy: searchThreadsLabel
+            Accessible.name: searchThreadsLabel.text
             Component.onCompleted: text = String(root.maxThreads)
             validator: IntValidator { bottom: 1 }
         }
@@ -150,15 +157,14 @@ ColumnLayout {
         }
     }
 
-    RowLayout {
-        Layout.fillWidth: true
+    LabeledField {
+        orientation: Qt.Horizontal
+        labelFillWidth: true
+        controlFillWidth: false
         spacing: Theme.spacing.small
-        LogosText {
-            text: qsTr("Parallel ticket searches per block")
-            font.pixelSize: Theme.typography.secondaryText
-            color: Theme.palette.textSecondary
-        }
-        Item { Layout.fillWidth: true }
+        label: qsTr("Parallel ticket searches per block")
+        targetControl: maxTicketsField
+
         LogosTextField {
             id: maxTicketsField
             objectName: "powMaxTicketsField"
@@ -172,15 +178,14 @@ ColumnLayout {
         }
     }
 
-    RowLayout {
-        Layout.fillWidth: true
+    LabeledField {
+        orientation: Qt.Horizontal
+        labelFillWidth: true
+        controlFillWidth: false
         spacing: Theme.spacing.small
-        LogosText {
-            text: qsTr("Claim attempt period (seconds)")
-            font.pixelSize: Theme.typography.secondaryText
-            color: Theme.palette.textSecondary
-        }
-        Item { Layout.fillWidth: true }
+        label: qsTr("Claim attempt period (seconds)")
+        targetControl: claimTickField
+
         LogosTextField {
             id: claimTickField
             objectName: "powClaimTickField"

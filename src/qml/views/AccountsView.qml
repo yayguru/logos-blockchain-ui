@@ -146,9 +146,9 @@ LogosScrollView {
                     font.pixelSize: Theme.typography.secondaryText
                     color: Theme.palette.textSecondary
                 }
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Theme.spacing.small
+                LabeledField {
+                    label: qsTr("Account name (optional)")
+
                     LogosTextField {
                         id: newName
                         objectName: "newAccountName"
@@ -362,10 +362,14 @@ LogosScrollView {
                 text: qsTr("Rename account")
                 font.weight: Theme.typography.weightBold
             }
-            LogosTextField {
-                id: renameField
-                Layout.fillWidth: true
-                placeholderText: qsTr("Name (empty = default)")
+            LabeledField {
+                label: qsTr("Account name")
+
+                LogosTextField {
+                    id: renameField
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Name (empty = default)")
+                }
             }
             LogosText {
                 Layout.fillWidth: true
