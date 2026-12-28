@@ -4,6 +4,8 @@ import QtQuick.Layouts
 import Logos.Theme
 import Logos.Controls
 
+import "../controls"
+
 // One option in an either/or choice, as a card rather than a radio button. The
 // routes through setup differ in what they commit the user to, not just in a
 // value, so each needs room to say what picking it means.
@@ -27,14 +29,19 @@ LogosFrame {
     borderColor: Theme.palette.border
     padding: 0
 
-    contentItem: Item {
-        implicitWidth: row.implicitWidth + 2 * Theme.spacing.large
-        implicitHeight: row.implicitHeight + 2 * Theme.spacing.large
+    contentItem: AccessibleInteractiveArea {
+        id: cardButton
+        enabled: root.enabled
+        radius: root.radius
+        padding: Theme.spacing.large
+        accessibleRole: Accessible.RadioButton
+        accessibleName: root.title
+        accessibleCheckable: true
+        checked: root.selected
+        onClicked: root.picked()
 
-        RowLayout {
+        contentItem: RowLayout {
             id: row
-            anchors.fill: parent
-            anchors.margins: Theme.spacing.large
             spacing: Theme.spacing.medium
 
             ColumnLayout {
@@ -72,16 +79,19 @@ LogosFrame {
             }
 
             LogosRadioButton {
+                id: choiceIndicator
                 objectName: "choiceIndicator"
                 Layout.alignment: Qt.AlignVCenter
                 checked: root.selected
+                focusPolicy: Qt.NoFocus
+                activeFocusOnTab: false
+                Accessible.ignored: true
+                onClicked: {
+                    checked = Qt.binding(function() { return root.selected })
+                    if (root.enabled)
+                        root.picked()
+                }
             }
-        }
-
-        MouseArea {
-            anchors.fill: parent
-            cursorShape: Qt.PointingHandCursor
-            onClicked: root.picked()
         }
     }
 }

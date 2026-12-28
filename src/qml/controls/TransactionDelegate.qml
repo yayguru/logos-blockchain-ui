@@ -30,6 +30,7 @@ ColumnLayout {
     // Transaction id, if the block payload includes one. Falls back to the
     // positional "Transaction N" label when absent.
     readonly property string txId: (parsed && parsed.id) ? String(parsed.id) : ""
+    readonly property string headerLabel: txId !== "" ? txId : qsTr("Transaction %1").arg(idx + 1)
 
     spacing: Theme.spacing.tiny
 
@@ -66,22 +67,41 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth: true
         spacing: Theme.spacing.small
-        LogosText {
-            text: txRoot.open ? "▾" : "▸"
-            font.pixelSize: Theme.typography.secondaryText
-            color: Theme.palette.textSecondary
-            TapHandler { onTapped: txRoot.open = !txRoot.open }
-        }
-        LogosText {
-            // Show the tx id when present, else the positional label.
+
+        AccessibleInteractiveArea {
             Layout.fillWidth: true
-            text: txRoot.txId !== "" ? txRoot.txId : qsTr("Transaction %1").arg(txRoot.idx + 1)
-            elide: Text.ElideMiddle
-            font.pixelSize: Theme.typography.secondaryText
-            font.bold: true
-            font.family: txRoot.txId !== "" ? Theme.typography.mono : Theme.typography.publicSans
-            TapHandler { onTapped: txRoot.open = !txRoot.open }
+            Layout.minimumWidth: 0
+            radius: Theme.spacing.radiusSmall
+            horizontalPadding: 4
+            verticalPadding: 2
+            accessibleRole: Accessible.Button
+            accessibleName: txRoot.headerLabel
+            expandable: true
+            expanded: txRoot.open
+            onClicked: txRoot.open = !txRoot.open
+
+            contentItem: RowLayout {
+                spacing: Theme.spacing.small
+
+                LogosText {
+                    text: txRoot.open ? "▾" : "▸"
+                    font.pixelSize: Theme.typography.secondaryText
+                    color: Theme.palette.textSecondary
+                }
+
+                LogosText {
+                    // Show the tx id when present, else the positional label.
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    text: txRoot.headerLabel
+                    elide: Text.ElideMiddle
+                    font.pixelSize: Theme.typography.secondaryText
+                    font.bold: true
+                    font.family: txRoot.txId !== "" ? Theme.typography.mono : Theme.typography.publicSans
+                }
+            }
         }
+
         LogosCopyButton {
             // Copy the tx id when available, otherwise the full tx JSON.
             value: txRoot.txId !== "" ? txRoot.txId : txRoot.json
