@@ -178,10 +178,16 @@ ColumnLayout {
                 text: qsTr("Channel Withdraw takes notes back out of a channel (see Channel Deposit). Each note returns, at its full value, to the wallet that deposited it. Only the holder of the channel's key can sign this: for your own channel that is your channel key file (inscribe_key.json); a channel run by an app, such as LEZ, releases notes from its side. You will see the fee first; nothing is sent until you confirm.")
             }
 
-            LogosText { text: qsTr("Channel key file"); color: Theme.palette.text }
+            LogosText { id: keyPathLabel; text: qsTr("Channel key file"); color: Theme.palette.text }
             RowLayout {
                 Layout.fillWidth: true
-                LogosTextField { id: keyPathField; Layout.fillWidth: true; placeholderText: qsTr("Path to the channel key") }
+                LogosTextField {
+                    id: keyPathField
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Path to the channel key")
+                    Accessible.labelledBy: keyPathLabel
+                    Accessible.name: keyPathLabel.text
+                }
                 LogosButton {
                     text: qsTr("Load id")
                     enabled: !d.pending && d.defaultKeyPath().length
@@ -189,36 +195,48 @@ ColumnLayout {
                 }
             }
 
-            LogosText { text: qsTr("Channel id"); color: Theme.palette.text }
-            LogosTextField { id: channelIdField; Layout.fillWidth: true; placeholderText: "64 hex characters" }
+            LogosText { id: channelIdLabel; text: qsTr("Channel id"); color: Theme.palette.text }
+            LogosTextField {
+                id: channelIdField
+                Layout.fillWidth: true
+                placeholderText: "64 hex characters"
+                Accessible.labelledBy: channelIdLabel
+                Accessible.name: channelIdLabel.text
+            }
 
-            LogosText { text: qsTr("Note ids to withdraw (one 64-character hex id per line)"); color: Theme.palette.text }
+            LogosText { id: notesAreaLabel; text: qsTr("Note ids to withdraw (one 64-character hex id per line)"); color: Theme.palette.text }
             LogosTextArea {
                 id: notesArea
                 Layout.fillWidth: true
                 Layout.preferredHeight: 120
                 wrapMode: TextEdit.Wrap
+                Accessible.labelledBy: notesAreaLabel
+                Accessible.name: notesAreaLabel.text
             }
 
-            LogosText { text: qsTr("Fee paid from"); color: Theme.palette.text }
-                        LogosComboBox {
+            LogosText { id: fundingComboLabel; text: qsTr("Fee paid from"); color: Theme.palette.text }
+            LogosComboBox {
                 id: fundingCombo
                 Layout.fillWidth: true
                 implicitHeight: 40
                 model: root.accountRows
                 textRole: "label"
                 valueRole: "address"
+                Accessible.labelledBy: fundingComboLabel
+                Accessible.name: fundingComboLabel.text
                 onModelChanged: {
                     if (count > 0 && currentIndex < 0)
                         currentIndex = 0
                 }
             }
 
-            LogosText { text: qsTr("Max fee (optional)"); color: Theme.palette.text }
+            LogosText { id: maxFeeLabel; text: qsTr("Max fee (optional)"); color: Theme.palette.text }
             LogosTextField {
                 id: maxFeeField
                 Layout.fillWidth: true
                 placeholderText: qsTr("Automatic: twice the estimate. Or type a limit in %1, e.g. 0.00001").arg(Units.SYMBOL)
+                Accessible.labelledBy: maxFeeLabel
+                Accessible.name: maxFeeLabel.text
             }
             LogosText {
                 visible: maxFeeField.text.trim().length > 0
@@ -250,8 +268,14 @@ ColumnLayout {
 
             RowLayout {
                 visible: d.estimatedFee.length > 0
-                LogosSwitch { id: confirmBox; checked: false }
+                LogosSwitch {
+                    id: confirmBox
+                    checked: false
+                    Accessible.labelledBy: confirmBoxLabel
+                    Accessible.name: confirmBoxLabel.text
+                }
                 LogosText {
+                    id: confirmBoxLabel
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
                     text: qsTr("I confirm withdrawing these notes and paying about %1.").arg(Units.format(String(d.estimatedFee)) || d.estimatedFee)

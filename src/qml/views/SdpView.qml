@@ -117,6 +117,7 @@ ColumnLayout {
                         id: serviceTypeField
                         Layout.fillWidth: true
                         placeholderText: qsTr("Optional service type for finalized declarations")
+                        Accessible.name: qsTr("Optional service type for finalized declarations")
                     }
                     LogosButton {
                         text: qsTr("Finalized")
@@ -132,6 +133,7 @@ ColumnLayout {
                 visible: d.tab === 1 || d.tab === 2
                 Layout.fillWidth: true
                 LogosText {
+                    id: bodyAreaLabel
                     text: d.tab === 1 ? qsTr("Declaration JSON (same schema as POST /sdp/declaration)")
                                       : qsTr("Activity metadata JSON (same schema as POST /sdp/activity)")
                     wrapMode: Text.WordWrap
@@ -142,6 +144,8 @@ ColumnLayout {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 180
                     wrapMode: TextEdit.Wrap
+                    Accessible.labelledBy: bodyAreaLabel
+                    Accessible.name: bodyAreaLabel.text
                 }
                 RowLayout {
                     LogosButton {
@@ -168,8 +172,14 @@ ColumnLayout {
             ColumnLayout {
                 visible: d.tab === 3
                 Layout.fillWidth: true
-                LogosText { text: qsTr("Declaration id to withdraw"); color: Theme.palette.text }
-                LogosTextField { id: declarationIdField; Layout.fillWidth: true; placeholderText: "64 hex characters" }
+                LogosText { id: declarationIdLabel; text: qsTr("Declaration id to withdraw"); color: Theme.palette.text }
+                LogosTextField {
+                    id: declarationIdField
+                    Layout.fillWidth: true
+                    placeholderText: "64 hex characters"
+                    Accessible.labelledBy: declarationIdLabel
+                    Accessible.name: declarationIdLabel.text
+                }
                 RowLayout {
                     LogosButton {
                         text: qsTr("Validate (dry-run)")
@@ -186,8 +196,14 @@ ColumnLayout {
 
             RowLayout {
                 visible: d.tab !== 0
-                LogosSwitch { id: confirmBox; checked: false }
+                LogosSwitch {
+                    id: confirmBox
+                    checked: false
+                    Accessible.labelledBy: confirmBoxLabel
+                    Accessible.name: confirmBoxLabel.text
+                }
                 LogosText {
+                    id: confirmBoxLabel
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
                     text: qsTr("I understand this submits an SDP transaction to the network.")

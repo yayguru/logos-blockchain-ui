@@ -419,7 +419,7 @@ ColumnLayout {
                 onCopyToClipboard: (text) => root.copyToClipboard(text)
             }
 
-            FieldLabel { text: qsTr("From") }
+            FieldLabel { id: fromLabel; text: qsTr("From") }
             LogosComboBox {
                 id: fromCombo
                 objectName: "lezFromCombo"
@@ -429,6 +429,8 @@ ColumnLayout {
                 textRole: "label"
                 valueRole: "address"
                 enabled: d.phase === 0 || d.phase === 4
+                Accessible.labelledBy: fromLabel
+                Accessible.name: fromLabel.text
                 onModelChanged: {
                     if (count > 0 && currentIndex < 0)
                         currentIndex = 0
@@ -458,6 +460,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     placeholderText: qsTr("LEZ RPC (empty = built-in public testnet; http://127.0.0.1:<port> for a local sequencer)")
                     enabled: d.phase === 0 || d.phase === 4
+                    Accessible.name: qsTr("LEZ RPC URL")
                 }
                 LogosButton {
                     objectName: "lezRpcApply"
@@ -545,6 +548,7 @@ ColumnLayout {
             }
 
             FieldLabel {
+                id: channelLabel
                 text: root.lezChannelId.length
                       ? qsTr("LEZ channel (from this build: %1). Leave empty to use it.").arg(root.lezChannelId)
                       : qsTr("LEZ channel id (64 hex)")
@@ -556,6 +560,8 @@ ColumnLayout {
                 Layout.fillWidth: true
                 placeholderText: root.lezChannelId.length ? root.lezChannelId : qsTr("64 hex characters")
                 enabled: d.phase === 0 || d.phase === 4
+                Accessible.labelledBy: channelLabel
+                Accessible.name: qsTr("LEZ channel ID")
             }
 
             RowLayout {

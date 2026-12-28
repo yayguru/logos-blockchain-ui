@@ -280,6 +280,7 @@ ColumnLayout {
                 }
                 Item { Layout.fillWidth: true }
                 LogosText {
+                    id: allCoresLabel
                     Accessible.name: text
                     text: qsTr("All cores")
                     font.pixelSize: Theme.typography.secondaryText
@@ -289,6 +290,8 @@ ColumnLayout {
                     id: allCoresSwitch
                     objectName: "allCoresSwitch"
                     checked: root.currentThreads === "auto"
+                    Accessible.labelledBy: allCoresLabel
+                    Accessible.name: allCoresLabel.text
                 }
                 LogosButton {
                     objectName: "threadsMinusButton"
@@ -490,6 +493,7 @@ ColumnLayout {
         spacing: Theme.spacing.small
 
         LogosText {
+            id: autoClaimLabel
             Accessible.name: text
             text: qsTr("Auto-claim")
             font.pixelSize: Theme.typography.subtitleText
@@ -521,6 +525,8 @@ ColumnLayout {
             objectName: "autoClaimSwitch"
             checked: root.autoClaimArmed
             enabled: root.nodeRunning && (root.chainOnline || root.powStatusKnown)
+            Accessible.labelledBy: autoClaimLabel
+            Accessible.name: autoClaimLabel.text
             onToggled: {
                 if (checked && (root.noAutoClaimTargets || root.autoClaimSelfDisarmed)) {
                     autoClaimSwitch.checked = Qt.binding(function() { return root.autoClaimArmed })
@@ -696,6 +702,7 @@ ColumnLayout {
         spacing: root.spacing
 
         LogosText {
+            id: manualClaimLabel
             Layout.topMargin: Theme.spacing.small
             text: qsTr("Manual claim")
             font.pixelSize: Theme.typography.subtitleText
@@ -723,6 +730,8 @@ ColumnLayout {
                 address: root.claimAccount
                 onPicked: function(address) { root.claimAccount = address }
                 displayText: currentIndex >= 0 ? currentText : qsTr("Pick the account to pay")
+                Accessible.labelledBy: manualClaimLabel
+                Accessible.name: qsTr("Account to pay manual claim")
             }
 
             LogosButton {

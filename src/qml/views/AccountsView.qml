@@ -146,6 +146,12 @@ LogosScrollView {
                     font.pixelSize: Theme.typography.secondaryText
                     color: Theme.palette.textSecondary
                 }
+                LogosText {
+                    id: newAccountNameLabel
+                    text: qsTr("Account name (optional)")
+                    font.pixelSize: Theme.typography.secondaryText
+                    color: Theme.palette.textSecondary
+                }
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: Theme.spacing.small
@@ -155,6 +161,8 @@ LogosScrollView {
                         Layout.fillWidth: true
                         placeholderText: qsTr("Name (optional), e.g. Savings")
                         enabled: !d.createBusy
+                        Accessible.labelledBy: newAccountNameLabel
+                        Accessible.name: newAccountNameLabel.text
                     }
                     LogosButton {
                         objectName: "createAccountButton"
@@ -362,10 +370,18 @@ LogosScrollView {
                 text: qsTr("Rename account")
                 font.weight: Theme.typography.weightBold
             }
+            LogosText {
+                id: renameFieldLabel
+                text: qsTr("Account name")
+                font.pixelSize: Theme.typography.secondaryText
+                color: Theme.palette.textSecondary
+            }
             LogosTextField {
                 id: renameField
                 Layout.fillWidth: true
                 placeholderText: qsTr("Name (empty = default)")
+                Accessible.labelledBy: renameFieldLabel
+                Accessible.name: renameFieldLabel.text
             }
             LogosText {
                 Layout.fillWidth: true

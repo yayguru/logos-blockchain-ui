@@ -195,6 +195,13 @@ ColumnLayout {
     }
 
     // ---- Search ----
+    LogosText {
+        id: searchFieldLabel
+        text: qsTr("Search blocks or transactions")
+        font.pixelSize: Theme.typography.secondaryText
+        color: Theme.palette.textSecondary
+    }
+
     RowLayout {
         Layout.fillWidth: true
         spacing: Theme.spacing.small
@@ -215,6 +222,8 @@ ColumnLayout {
             Layout.fillWidth: true
             placeholderText: qsTr("Search a block id or transaction hash")
             shortcutHint: searchShortcut.nativeText
+            Accessible.labelledBy: searchFieldLabel
+            Accessible.name: searchFieldLabel.text
             onSubmitted: root.doSearch()
             onTextChanged: if (text.length === 0) root._reset()
         }

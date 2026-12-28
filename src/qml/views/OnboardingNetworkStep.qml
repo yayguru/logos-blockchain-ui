@@ -123,6 +123,7 @@ ColumnLayout {
         spacing: Theme.spacing.medium
 
         LogosText {
+            id: deploymentLabel
             Layout.preferredWidth: 110
             text: qsTr("Deployment")
             color: Theme.palette.textSecondary
@@ -135,6 +136,8 @@ ColumnLayout {
             Layout.fillWidth: true
             readOnly: root.locked
             placeholderText: qsTr("Choose or paste a deployment config path")
+            Accessible.labelledBy: deploymentLabel
+            Accessible.name: deploymentLabel.text
         }
 
         LogosButton {
@@ -152,6 +155,7 @@ ColumnLayout {
         spacing: Theme.spacing.small
 
         LogosText {
+            id: bootstrapPeersLabel
             text: qsTr("Bootstrap peers")
             color: Theme.palette.text
             font.pixelSize: Theme.typography.secondaryText
@@ -187,6 +191,8 @@ ColumnLayout {
             readOnly: root.locked
             focusBorderColor: Theme.palette.overlayOrange
             placeholderText: qsTr("/ip4/…/udp/3000/quic-v1/p2p/12D3KooW…")
+            Accessible.labelledBy: bootstrapPeersLabel
+            Accessible.name: bootstrapPeersLabel.text
             font.family: Theme.typography.mono
             font.pixelSize: Theme.typography.secondaryText
         }

@@ -55,6 +55,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Lint QML accessibility
+        run: python3 ci/lint_qml_a11y.py
+
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@main
 

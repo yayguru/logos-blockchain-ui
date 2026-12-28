@@ -74,6 +74,7 @@ ColumnLayout {
             spacing: Theme.spacing.medium
 
             LogosText {
+                id: userConfigLabel
                 Layout.preferredWidth: 110
                 text: qsTr("User config")
                 color: Theme.palette.textSecondary
@@ -85,6 +86,8 @@ ColumnLayout {
                 objectName: "setupUserConfigField"
                 Layout.fillWidth: true
                 placeholderText: qsTr("~/.logos/node/user_config.yaml")
+                Accessible.labelledBy: userConfigLabel
+                Accessible.name: userConfigLabel.text
                 Component.onCompleted: text = root.userConfigPath
                 onTextChanged: root.userConfigPathSelected(text.trim())
             }
@@ -101,6 +104,7 @@ ColumnLayout {
             spacing: Theme.spacing.medium
 
             LogosText {
+                id: deploymentLabel
                 Layout.preferredWidth: 110
                 text: qsTr("Deployment")
                 color: Theme.palette.textSecondary
@@ -112,6 +116,8 @@ ColumnLayout {
                 objectName: "setupDeploymentField"
                 Layout.fillWidth: true
                 placeholderText: qsTr("Optional — defaults to the public testnet")
+                Accessible.labelledBy: deploymentLabel
+                Accessible.name: deploymentLabel.text
                 Component.onCompleted: text = root.deploymentConfigPath
                 onTextChanged: root.deploymentConfigPathSelected(text.trim())
             }
