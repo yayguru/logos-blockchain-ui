@@ -39,10 +39,14 @@
 #include <QBuffer>
 #include <QImageReader>
 #include <memory>
+#include <QMetaObject>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QPointer>
 #include <QSignalBlocker>
 #include <QStorageInfo>
 #include <QThread>
+#include <QThreadPool>
 #include <QTimer>
 #include <QUrl>
 #include <QVariant>
@@ -54,6 +58,12 @@ const QString BlockchainBackend::BLOCKCHAIN_MODULE_NAME =
     QStringLiteral("blockchain_module");
 const QString BlockchainBackend::MODULES_STATE_MODULE_NAME =
     QStringLiteral("modules_state");
+
+struct BlockchainBackend::AsyncGuard {
+    explicit AsyncGuard(BlockchainBackend* t) : target(t) {}
+    QMutex mutex;
+    BlockchainBackend* target = nullptr;
+};
 
 // What the node said about a config it refused. `message` empty means the error
 // was not about the config at all, which leaves the rest of setError's handling
@@ -961,6 +971,7 @@ BlockchainBackend::BlockchainBackend(LogosAPI* logosAPI, QObject* parent)
     , m_blockModel(new BlockModel(this))
     , m_claimsModel(new ClaimsModel(ClaimLedger::Kind::Staking, this))
     , m_miningClaimsModel(new ClaimsModel(ClaimLedger::Kind::Mining, this))
+    , m_asyncGuard(std::make_shared<AsyncGuard>(this))
 {
     setStatus(NotStarted);
     // Nothing has contradicted it yet; only a failed probe may say otherwise.
@@ -1133,6 +1144,7 @@ BlockchainBackend::BlockchainBackend(LogosAPI* logosAPI, QObject* parent)
             return;
         m_claimsLoaded = false;
         m_genesisId.clear();
+        m_genesisIdAttempted = false;
         m_libSlot = 0;
         m_libId.clear();
         m_libIdSlot = 0;
@@ -1191,6 +1203,25 @@ BlockchainBackend::BlockchainBackend(LogosAPI* logosAPI, QObject* parent)
             m_powIsMining = false;
             m_powAutoClaimArmed = false;
             m_powEveryTargetReached = false;
+            ++m_runGeneration;
+            m_bgRefreshScheduled = false;
+            m_powStatusInFlight = false;
+            m_networkInFlight = false;
+            m_chainIdInFlight = false;
+            m_blendRoleInFlight = false;
+            m_stakeInFlight = false;
+            m_balancesInFlight = false;
+            m_balanceFetchQueue.clear();
+            m_catchUpInFlight = false;
+            m_catchUpState.reset();
+            m_drainClaimsInFlight = false;
+            m_drainFetched = 0;
+            m_drainChanged = false;
+            m_diskScanInFlight = false;
+            m_pidLookupInFlight = false;
+            m_genesisIdInFlight = false;
+            m_genesisIdAttempted = false;
+            m_accountsRefreshInFlight = false;
             setPowStatusKnown(false);
             // The node does not persist mining: stopping it, or losing it,
             // leaves mining off
@@ -1582,6 +1613,10 @@ QVariantMap BlockchainBackend::lezGetAccountBalance(QString accountBase58)
 
 BlockchainBackend::~BlockchainBackend()
 {
+    if (m_asyncGuard) {
+        QMutexLocker lock(&m_asyncGuard->mutex);
+        m_asyncGuard->target = nullptr;
+    }
     // Claims noticed since the last throttled save would otherwise wait for
     // the catch-up scan of the next run.
     if (m_claimsDirty)
@@ -1653,19 +1688,35 @@ bool BlockchainBackend::stillRunning() const
 //   { "node_id": "<blend PeerId>", "core_info": null | { ... } }
 void BlockchainBackend::refreshBlendRole()
 {
-    if (!m_blockchainClient || status() != Running)
+    if (m_blendRoleInFlight || !m_blockchainClient || !stillRunning())
         return;
 
-    const LogosResult r = result::toLogosResult(m_blockchainClient->invokeRemoteMethod(
-        BLOCKCHAIN_MODULE_NAME, QStringLiteral("blend_info")));
-    if (!r.success || !stillRunning())
-        return;
+    m_blendRoleInFlight = true;
+    const quint64 gen = m_runGeneration;
+    QPointer<BlockchainBackend> self(this);
+    m_blockchainClient->invokeRemoteMethodAsync(
+        BLOCKCHAIN_MODULE_NAME, QStringLiteral("blend_info"), QVariantList{},
+        [self, gen](QVariant reply) {
+            if (!self)
+                return;
+            if (self->m_runGeneration != gen)
+                return;
+            self->m_blendRoleInFlight = false;
+            if (!self->stillRunning() || !self->m_chainOnline)
+                return;
 
-    const QJsonDocument doc = QJsonDocument::fromJson(r.value.toString().toUtf8());
-    if (!doc.isObject())
-        return;
+            const LogosResult r = result::toLogosResult(reply);
+            if (!r.success)
+                return;
 
-    setBlendRole(doc.object().value(QStringLiteral("core_info")).isObject() ? Core : Edge);
+            const QJsonDocument doc = QJsonDocument::fromJson(r.value.toString().toUtf8());
+            if (!doc.isObject())
+                return;
+
+            self->setBlendRole(
+                doc.object().value(QStringLiteral("core_info")).isObject() ? Core : Edge);
+        },
+        Timeout());
 }
 
 void BlockchainBackend::clearNetwork()
@@ -1680,18 +1731,33 @@ void BlockchainBackend::clearNetwork()
 // connections — so both are reported rather than collapsed into one number
 void BlockchainBackend::refreshNetwork()
 {
-    if (!m_blockchainClient || status() != Running)
+    if (m_networkInFlight || !m_blockchainClient || !stillRunning())
         return;
 
-    const LogosResult r = result::toLogosResult(m_blockchainClient->invokeRemoteMethod(
-        BLOCKCHAIN_MODULE_NAME, QStringLiteral("get_network_info")));
-    if (!r.success || !stillRunning())
-        return;
+    m_networkInFlight = true;
+    const quint64 gen = m_runGeneration;
+    QPointer<BlockchainBackend> self(this);
+    m_blockchainClient->invokeRemoteMethodAsync(
+        BLOCKCHAIN_MODULE_NAME, QStringLiteral("get_network_info"), QVariantList{},
+        [self, gen](QVariant reply) {
+            if (!self)
+                return;
+            if (self->m_runGeneration != gen)
+                return;
+            self->m_networkInFlight = false;
+            if (!self->stillRunning())
+                return;
 
-    const QJsonObject payload =
-        QJsonDocument::fromJson(r.value.toString().toUtf8()).object();
-    setPeerCount(payload.value(QStringLiteral("n_peers")).toInt(-1));
-    setConnectionCount(payload.value(QStringLiteral("n_connections")).toInt(-1));
+            const LogosResult r = result::toLogosResult(reply);
+            if (!r.success)
+                return;
+
+            const QJsonObject payload =
+                QJsonDocument::fromJson(r.value.toString().toUtf8()).object();
+            self->setPeerCount(payload.value(QStringLiteral("n_peers")).toInt(-1));
+            self->setConnectionCount(payload.value(QStringLiteral("n_connections")).toInt(-1));
+        },
+        Timeout());
 }
 
 // TODO(logos-co/logos-liblogos#219): delete this pair once liblogos publishes
@@ -1712,24 +1778,8 @@ void BlockchainBackend::refreshNetwork()
 // The cost of leaving it undeclared: under `--access-policy enforce` this call
 // is denied and the two tiles read as unavailable. Enforcement is off by
 // default, and the whole path is temporary.
-void BlockchainBackend::resolveNodePid()
+void BlockchainBackend::applyNodePidReply(const QVariant& reply)
 {
-    if (!m_modulesStateClient)
-        return;
-
-    // Deliberately NOT result::toLogosResult: that casts the reply to
-    // LogosResult, which is only correct for modules whose methods return one.
-    // blockchain_module does; modules_state answers with the ModuleRecord
-    // itself. The cast on a record yields a default-constructed — and therefore
-    // failed — result, so the PID never arrives and both tiles read as
-    // unavailable for ever, with the node perfectly healthy behind them.
-    // Short timeout, and it gives up after a few tries. Both matter: this runs
-    // on the status-poll path, so an unreachable modules_state would otherwise
-    // stall every poll for the default 20 seconds — costing the whole dashboard
-    // to light two tiles.
-    const QVariant reply = m_modulesStateClient->invokeRemoteMethod(
-        MODULES_STATE_MODULE_NAME, QStringLiteral("module_record"),
-        QVariantList{BLOCKCHAIN_MODULE_NAME}, Timeout(kPidLookupTimeoutMs));
     if (!reply.isValid()) {
         if (++m_pidLookupFailures >= kPidLookupAttempts)
             qWarning() << "BlockchainBackend: modules_state.module_record got no reply after"
@@ -1756,6 +1806,50 @@ void BlockchainBackend::resolveNodePid()
     }
     m_nodePid = pid;
     m_pidLookupFailures = 0;
+}
+
+void BlockchainBackend::resolveNodePid()
+{
+    if (!m_modulesStateClient)
+        return;
+
+    // Deliberately NOT result::toLogosResult: that casts the reply to
+    // LogosResult, which is only correct for modules whose methods return one.
+    // blockchain_module does; modules_state answers with the ModuleRecord
+    // itself. The cast on a record yields a default-constructed — and therefore
+    // failed — result, so the PID never arrives and both tiles read as
+    // unavailable for ever, with the node perfectly healthy behind them.
+    // Short timeout, and it gives up after a few tries. Both matter: this runs
+    // on the liveness path, so an unreachable modules_state would otherwise
+    // stall for the default 20 seconds.
+    const QVariant reply = m_modulesStateClient->invokeRemoteMethod(
+        MODULES_STATE_MODULE_NAME, QStringLiteral("module_record"),
+        QVariantList{BLOCKCHAIN_MODULE_NAME}, Timeout(kPidLookupTimeoutMs));
+    applyNodePidReply(reply);
+}
+
+void BlockchainBackend::resolveNodePidAsync()
+{
+    if (m_pidLookupInFlight || !m_modulesStateClient || !stillRunning())
+        return;
+
+    m_pidLookupInFlight = true;
+    const quint64 gen = m_runGeneration;
+    QPointer<BlockchainBackend> self(this);
+    m_modulesStateClient->invokeRemoteMethodAsync(
+        MODULES_STATE_MODULE_NAME, QStringLiteral("module_record"),
+        QVariantList{BLOCKCHAIN_MODULE_NAME},
+        [self, gen](QVariant reply) {
+            if (!self || self->m_runGeneration != gen)
+                return;
+            self->m_pidLookupInFlight = false;
+            if (!self->stillRunning())
+                return;
+            self->applyNodePidReply(reply);
+            if (self->m_nodePid > 0)
+                self->refreshResourceUsage();
+        },
+        Timeout(kPidLookupTimeoutMs));
 }
 
 // The node's data directory: where its chain db, state and logs live. Derived
@@ -2176,7 +2270,9 @@ QVariantMap BlockchainBackend::showInFolder(QString path)
 void BlockchainBackend::refreshDiskUsage()
 {
     // The walk is the expensive part — thousands of SST files on a long chain —
-    // so it runs on its own slow cadence rather than every status poll.
+    // so it runs on its own slow cadence and off the backend thread.
+    if (m_diskScanInFlight)
+        return;
     if (m_diskSampled.isValid() && m_diskSampled.elapsed() < kDiskSampleIntervalMs)
         return;
 
@@ -2187,22 +2283,45 @@ void BlockchainBackend::refreshDiskUsage()
         return;
     }
     m_diskSampled.restart();
+    m_diskScanInFlight = true;
 
-    qint64 total = 0;
-    QDirIterator it(base, QDir::Files | QDir::NoDotAndDotDot | QDir::Hidden,
-                    QDirIterator::Subdirectories);
-    while (it.hasNext()) {
-        it.next();
-        total += it.fileInfo().size();
-    }
-    setNodeDiskUsedMb(static_cast<double>(total) / (1024.0 * 1024.0));
+    const quint64 gen = m_runGeneration;
+    QPointer<BlockchainBackend> self(this);
+    std::shared_ptr<AsyncGuard> guard = m_asyncGuard;
+    QThreadPool::globalInstance()->start([self, guard, base, gen]() {
+        qint64 total = 0;
+        QDirIterator it(base, QDir::Files | QDir::NoDotAndDotDot | QDir::Hidden,
+                        QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            it.next();
+            total += it.fileInfo().size();
+        }
+        const double usedMb = static_cast<double>(total) / (1024.0 * 1024.0);
 
-    // Free space is the number that matters: running out does not slow the node
-    // down, it corrupts the chain db (see the "Storage backend error" rule).
-    const QStorageInfo storage(base);
-    setNodeDiskFreeMb(storage.isValid()
-                          ? static_cast<double>(storage.bytesAvailable()) / (1024.0 * 1024.0)
-                          : -1.0);
+        // Free space is the number that matters: running out does not slow the node
+        // down, it corrupts the chain db (see the "Storage backend error" rule).
+        const QStorageInfo storage(base);
+        const double freeMb =
+            storage.isValid()
+                ? static_cast<double>(storage.bytesAvailable()) / (1024.0 * 1024.0)
+                : -1.0;
+
+        QMutexLocker lock(&guard->mutex);
+        if (!guard->target)
+            return;
+        QMetaObject::invokeMethod(
+            guard->target,
+            [self, gen, usedMb, freeMb]() {
+                if (!self || self->m_runGeneration != gen)
+                    return;
+                self->m_diskScanInFlight = false;
+                if (!self->stillRunning())
+                    return;
+                self->setNodeDiskUsedMb(usedMb);
+                self->setNodeDiskFreeMb(freeMb);
+            },
+            Qt::QueuedConnection);
+    });
 }
 
 void BlockchainBackend::refreshResourceUsage()
@@ -2212,9 +2331,8 @@ void BlockchainBackend::refreshResourceUsage()
         // a failed IPC round trip every two seconds, for ever.
         if (m_pidLookupFailures >= kPidLookupAttempts)
             return;
-        resolveNodePid();
-        if (m_nodePid <= 0)
-            return; // Tiles stay at "no sample"; the log says why.
+        resolveNodePidAsync();
+        return; // Tiles stay at "no sample" until the async lookup resolves.
     }
 
     const ProcessStats::ProcessStatsData s = ProcessStats::getProcessStats(m_nodePid);
@@ -2242,15 +2360,30 @@ void BlockchainBackend::refreshResourceUsage()
 // not JSON, so do not reach for QJsonDocument on the way out.
 void BlockchainBackend::refreshChainId()
 {
-    if (!m_blockchainClient || status() != Running || !chainId().isEmpty())
+    if (m_chainIdInFlight || !m_blockchainClient || !stillRunning() || !chainId().isEmpty())
         return;
 
-    const LogosResult r = result::toLogosResult(m_blockchainClient->invokeRemoteMethod(
-        BLOCKCHAIN_MODULE_NAME, QStringLiteral("get_chain_id")));
-    if (!r.success || !stillRunning())
-        return;
+    m_chainIdInFlight = true;
+    const quint64 gen = m_runGeneration;
+    QPointer<BlockchainBackend> self(this);
+    m_blockchainClient->invokeRemoteMethodAsync(
+        BLOCKCHAIN_MODULE_NAME, QStringLiteral("get_chain_id"), QVariantList{},
+        [self, gen](QVariant reply) {
+            if (!self || self->m_runGeneration != gen)
+                return;
+            self->m_chainIdInFlight = false;
+            if (!self->stillRunning())
+                return;
 
-    setChainId(r.value.toString().trimmed());
+            const LogosResult r = result::toLogosResult(reply);
+            if (!r.success)
+                return;
+
+            self->setChainId(r.value.toString().trimmed());
+            if (!self->chainId().isEmpty() && !self->m_claimsLoaded)
+                self->loadClaimLedger();
+        },
+        Timeout());
 }
 
 // ---- Earned ----------------------------------------------------------------
@@ -2293,13 +2426,28 @@ void BlockchainBackend::loadClaimLedger()
     // the user chose — but the guard still does.
     if (m_claimsLoaded || chainId().isEmpty())
         return;
+    if (claimLedgerPath().isEmpty())
+        return;
+
+    // Best-effort: fetch genesis id asynchronously once before opening the
+    // ledger; a failure leaves the identity as chain_id alone rather than
+    // blocking the ledger from opening at all.
+    if (m_genesisId.isEmpty() && !m_genesisIdAttempted) {
+        refreshGenesisIdAsync();
+        return;
+    }
+
+    finishLoadClaimLedger();
+}
+
+void BlockchainBackend::finishLoadClaimLedger()
+{
+    if (m_claimsLoaded || chainId().isEmpty())
+        return;
     const QString path = claimLedgerPath();
     if (path.isEmpty())
         return;
 
-    // Best-effort: a failure here leaves the identity as chain_id alone rather
-    // than blocking the ledger from opening at all.
-    refreshGenesisId();
     m_claims.load(path, chainIdentity());
     // Stamped once, on the run that starts the tally, and never moved after —
     // it is what lets the tiles say what they actually cover. Not once the
@@ -2315,6 +2463,10 @@ void BlockchainBackend::loadClaimLedger()
     m_claimsLoaded = true;
     m_claimsSaved.restart();
     publishClaims();
+    if (stillRunning() && m_chainOnline) {
+        catchUpClaims();
+        drainClaimEvents();
+    }
 }
 
 void BlockchainBackend::saveClaims(bool force)
@@ -2395,55 +2547,90 @@ QString BlockchainBackend::chainIdentity()
     return chainId() + QLatin1Char('@') + m_genesisId;
 }
 
-void BlockchainBackend::refreshGenesisId()
+void BlockchainBackend::refreshGenesisIdAsync()
 {
-    if (!m_genesisId.isEmpty() || !m_blockchainClient || status() != Running)
+    if (m_genesisIdInFlight || !m_genesisId.isEmpty() || !m_blockchainClient || !stillRunning())
         return;
+
+    m_genesisIdInFlight = true;
+    const quint64 gen = m_runGeneration;
+    QPointer<BlockchainBackend> self(this);
 
     // get_blocks returns raw blocks, whose header has no id (see catchUpClaims),
     // so genesis is named by its child's parent_block. Only trusted when genesis
     // itself came back: a node without early history would otherwise offer
     // some later block's parent.
-    const LogosResult r = result::toLogosResult(m_blockchainClient->invokeRemoteMethod(
-        BLOCKCHAIN_MODULE_NAME, QStringLiteral("get_blocks"), QVariant::fromValue<qulonglong>(0),
-        QVariant::fromValue<qulonglong>(kCatchUpSlotsPerPoll)));
-    if (!r.success || !stillRunning())
-        return;
+    m_blockchainClient->invokeRemoteMethodAsync(
+        BLOCKCHAIN_MODULE_NAME, QStringLiteral("get_blocks"),
+        QVariantList{QVariant::fromValue<qulonglong>(0),
+                     QVariant::fromValue<qulonglong>(kCatchUpSlotsPerPoll)},
+        [self, gen](QVariant reply) {
+            if (!self || self->m_runGeneration != gen)
+                return;
+            if (!self->stillRunning()) {
+                self->m_genesisIdInFlight = false;
+                return;
+            }
 
-    QJsonParseError parseError;
-    const QJsonDocument doc = QJsonDocument::fromJson(r.value.toString().toUtf8(), &parseError);
-    if (parseError.error != QJsonParseError::NoError || !doc.isArray())
-        return;
+            const auto complete = [self, gen]() {
+                if (!self || self->m_runGeneration != gen)
+                    return;
+                self->m_genesisIdInFlight = false;
+                self->m_genesisIdAttempted = true;
+                if (self->stillRunning())
+                    self->finishLoadClaimLedger();
+            };
 
-    bool haveGenesis = false;
-    QString genesisId;
-    QString genesisParent;
-    quint64 childSlot = 0;
-    QString childParent;
-    for (const QJsonValue& value : doc.array()) {
-        const QJsonObject header = value.toObject().value(QStringLiteral("header")).toObject();
-        if (!header.contains(QStringLiteral("slot")))
-            continue;
-        const quint64 slot = jsonUint(header.value(QStringLiteral("slot")));
-        if (slot == 0) {
-            haveGenesis = true;
-            genesisId = normalizeHex(header.value(QStringLiteral("id")).toString());
-            genesisParent = normalizeHex(header.value(QStringLiteral("parent_block")).toString());
-        } else if (childSlot == 0 || slot < childSlot) {
-            childSlot = slot;
-            childParent = normalizeHex(header.value(QStringLiteral("parent_block")).toString());
-        }
-    }
-    if (!haveGenesis)
-        return;
-    if (!genesisId.isEmpty()) {
-        m_genesisId = genesisId;
-        return;
-    }
-    // Checked like the catch-up's ids: get_blocks may have left out genesis's
-    // real child. Left empty on failure, and a later run retries.
-    if (checkBlockId(childParent, 0, genesisParent) == BlockCheck::Verified)
-        m_genesisId = childParent;
+            const LogosResult r = result::toLogosResult(reply);
+            if (!r.success)
+                return complete();
+
+            QJsonParseError parseError;
+            const QJsonDocument doc =
+                QJsonDocument::fromJson(r.value.toString().toUtf8(), &parseError);
+            if (parseError.error != QJsonParseError::NoError || !doc.isArray())
+                return complete();
+
+            bool haveGenesis = false;
+            QString genesisId;
+            QString genesisParent;
+            quint64 childSlot = 0;
+            QString childParent;
+            for (const QJsonValue& value : doc.array()) {
+                const QJsonObject header = value.toObject().value(QStringLiteral("header")).toObject();
+                if (!header.contains(QStringLiteral("slot")))
+                    continue;
+                const quint64 slot = jsonUint(header.value(QStringLiteral("slot")));
+                if (slot == 0) {
+                    haveGenesis = true;
+                    genesisId = normalizeHex(header.value(QStringLiteral("id")).toString());
+                    genesisParent =
+                        normalizeHex(header.value(QStringLiteral("parent_block")).toString());
+                } else if (childSlot == 0 || slot < childSlot) {
+                    childSlot = slot;
+                    childParent =
+                        normalizeHex(header.value(QStringLiteral("parent_block")).toString());
+                }
+            }
+            if (!haveGenesis)
+                return complete();
+            if (!genesisId.isEmpty()) {
+                self->m_genesisId = genesisId;
+                return complete();
+            }
+            // Checked like the catch-up's ids: get_blocks may have left out genesis's
+            // real child. Left empty on failure, and a later run retries.
+            self->checkBlockIdAsync(
+                childParent, 0, genesisParent, gen,
+                [self, gen, childParent, complete](BlockCheck check) {
+                    if (!self || self->m_runGeneration != gen)
+                        return;
+                    if (self->stillRunning() && check == BlockCheck::Verified)
+                        self->m_genesisId = childParent;
+                    complete();
+                });
+        },
+        Timeout());
 }
 
 // Who the leader claims in a block pay, if any.
@@ -2649,7 +2836,8 @@ void BlockchainBackend::catchUpClaims()
     // Without the keys every claim in the window would look like somebody
     // else's, and the window is marked scanned either way. The drain asks for
     // them, so a later poll picks this up.
-    if (!m_blockchainClient || !m_claimsLoaded || m_knownAddresses.isEmpty() || m_libSlot == 0)
+    if (m_catchUpInFlight || !m_blockchainClient || !stillRunning() || !m_claimsLoaded
+        || m_knownAddresses.isEmpty() || m_libSlot == 0)
         return;
 
     const quint64 from = m_claims.scannedSlot() + 1;
@@ -2657,86 +2845,159 @@ void BlockchainBackend::catchUpClaims()
         return;
     const quint64 to = std::min(m_libSlot, from + m_catchUpSpan - 1);
 
+    m_catchUpInFlight = true;
+    const quint64 gen = m_runGeneration;
+    QPointer<BlockchainBackend> self(this);
+
     // get_blocks answers immutable blocks only, clamped to the node's LIB, so a
     // window that reaches past it is not a gap: LIB here comes from the same
     // node, and the unread tail is asked for again once it has settled.
-    const LogosResult r = result::toLogosResult(m_blockchainClient->invokeRemoteMethod(
+    m_blockchainClient->invokeRemoteMethodAsync(
         BLOCKCHAIN_MODULE_NAME, QStringLiteral("get_blocks"),
-        QVariant::fromValue<qulonglong>(from), QVariant::fromValue<qulonglong>(to)));
-    // Blocks in a nested event loop like the drain's call. A failure leaves the
-    // window unscanned, so the next poll asks for it again.
-    if (!stillRunning())
-        return;
-    if (!r.success) {
-        static bool warnedCatchUpFailed = false;
-        if (!warnedCatchUpFailed) {
-            warnedCatchUpFailed = true;
-            qWarning() << "Earned: catch-up could not read slots" << from << "to" << to << "-"
-                       << r.error.toString();
-        }
-        return;
-    }
-
-    // get_blocks returns the raw block, not the stream's API shape: the header
-    // has no id and transactions have no hash. The id is recovered from the
-    // chain itself — each block's parent_block is the id of the one before —
-    // and the claims are keyed by beneficiary (see claimPayeesByTx).
-    struct RawBlock {
-        QJsonObject block;
-        quint64 slot = 0;
-        QString id;
-        QString parent;
-    };
-    // A reply that is not a JSON array would read as an empty window and skip
-    // the range for good. Only an actual empty array means "no blocks here".
-    QJsonParseError parseError;
-    const QJsonDocument doc = QJsonDocument::fromJson(r.value.toString().toUtf8(), &parseError);
-    if (parseError.error != QJsonParseError::NoError || !doc.isArray()) {
-        static bool warnedCatchUpParse = false;
-        if (!warnedCatchUpParse) {
-            warnedCatchUpParse = true;
-            qWarning() << "Earned: catch-up got no block array for slots" << from << "to" << to
-                       << "-" << parseError.errorString();
-        }
-        return;
-    }
-    QVector<RawBlock> window;
-    const QJsonArray blocks = doc.array();
-    for (const QJsonValue& value : blocks) {
-        RawBlock raw;
-        raw.block = value.toObject();
-        const QJsonObject header = raw.block.value(QStringLiteral("header")).toObject();
-        raw.slot = jsonUint(header.value(QStringLiteral("slot")));
-        raw.id = normalizeHex(header.value(QStringLiteral("id")).toString());
-        raw.parent = normalizeHex(header.value(QStringLiteral("parent_block")).toString());
-        // Marking a window scanned without reading it is how the first catch-up
-        // walked the whole chain and found nothing. Stop instead, and say so.
-        if (raw.slot == 0 || (raw.id.isEmpty() && raw.parent.isEmpty())) {
-            static bool warnedCatchUpShape = false;
-            if (!warnedCatchUpShape) {
-                warnedCatchUpShape = true;
-                qWarning() << "Earned: catch-up cannot read get_blocks - header keys:"
-                           << header.keys() << "- missed claims stay uncounted";
+        QVariantList{QVariant::fromValue<qulonglong>(from), QVariant::fromValue<qulonglong>(to)},
+        [self, gen, from, to](QVariant reply) {
+            if (!self || self->m_runGeneration != gen)
+                return;
+            if (!self->stillRunning()) {
+                self->m_catchUpInFlight = false;
+                return;
             }
-            return;
+
+            const LogosResult r = result::toLogosResult(reply);
+            if (!r.success) {
+                static bool warnedCatchUpFailed = false;
+                if (!warnedCatchUpFailed) {
+                    warnedCatchUpFailed = true;
+                    qWarning() << "Earned: catch-up could not read slots" << from << "to" << to
+                               << "-" << r.error.toString();
+                }
+                self->m_catchUpInFlight = false;
+                return;
+            }
+
+            // A reply that is not a JSON array would read as an empty window and skip
+            // the range for good. Only an actual empty array means "no blocks here".
+            QJsonParseError parseError;
+            const QJsonDocument doc =
+                QJsonDocument::fromJson(r.value.toString().toUtf8(), &parseError);
+            if (parseError.error != QJsonParseError::NoError || !doc.isArray()) {
+                static bool warnedCatchUpParse = false;
+                if (!warnedCatchUpParse) {
+                    warnedCatchUpParse = true;
+                    qWarning() << "Earned: catch-up got no block array for slots" << from << "to"
+                               << to << "-" << parseError.errorString();
+                }
+                self->m_catchUpInFlight = false;
+                return;
+            }
+
+            // get_blocks returns the raw block, not the stream's API shape: the header
+            // has no id and transactions have no hash. The id is recovered from the
+            // chain itself — each block's parent_block is the id of the one before —
+            // and the claims are keyed by beneficiary (see claimPayeesByTx).
+            auto state = std::make_unique<CatchUpState>();
+            state->from = from;
+            state->to = to;
+            state->scannedTo = to;
+
+            const QJsonArray blocks = doc.array();
+            for (const QJsonValue& value : blocks) {
+                CatchUpRawBlock raw;
+                raw.block = value.toObject();
+                const QJsonObject header = raw.block.value(QStringLiteral("header")).toObject();
+                raw.slot = jsonUint(header.value(QStringLiteral("slot")));
+                raw.id = normalizeHex(header.value(QStringLiteral("id")).toString());
+                raw.parent = normalizeHex(header.value(QStringLiteral("parent_block")).toString());
+                // Marking a window scanned without reading it is how the first catch-up
+                // walked the whole chain and found nothing. Stop instead, and say so.
+                if (raw.slot == 0 || (raw.id.isEmpty() && raw.parent.isEmpty())) {
+                    static bool warnedCatchUpShape = false;
+                    if (!warnedCatchUpShape) {
+                        warnedCatchUpShape = true;
+                        qWarning() << "Earned: catch-up cannot read get_blocks - header keys:"
+                                   << header.keys() << "- missed claims stay uncounted";
+                    }
+                    self->m_catchUpInFlight = false;
+                    return;
+                }
+                state->window.append(std::move(raw));
+            }
+            std::sort(state->window.begin(), state->window.end(),
+                      [](const CatchUpRawBlock& a, const CatchUpRawBlock& b) {
+                          return a.slot < b.slot;
+                      });
+
+            // The stream may have delivered some of these already. A block already
+            // recorded or queued would only cost a second event fetch.
+            for (const ClaimLedger::Record& record : self->m_claims.records())
+                state->knownBlocks.insert(normalizeHex(record.blockId));
+            for (const PendingBlock& queued : self->m_pendingEventBlocks)
+                state->knownBlocks.insert(normalizeHex(queued.blockId));
+
+            self->m_catchUpState = std::move(state);
+            self->catchUpStep();
+        },
+        Timeout());
+}
+
+bool BlockchainBackend::catchUpHandleResolvedBlock(
+    qsizetype index, const QString& id, BlockCheck check,
+    QHash<QString, PendingBlock::TxClaim> claims)
+{
+    if (!m_catchUpState || index >= m_catchUpState->window.size())
+        return false;
+    const CatchUpRawBlock& raw = m_catchUpState->window[index];
+
+    if (check == BlockCheck::Unavailable) {
+        // Not an answer about the block: hold the cursor, count nothing.
+        if (m_catchUpUnavailableSlot != raw.slot) {
+            m_catchUpUnavailableSlot = raw.slot;
+            qWarning() << "Earned: could not check the block at slot" << raw.slot
+                       << "- retrying on the next poll";
         }
-        window.append(raw);
+        m_catchUpState->scannedTo = raw.slot - 1;
+        return false;
     }
-    std::sort(window.begin(), window.end(),
-              [](const RawBlock& a, const RawBlock& b) { return a.slot < b.slot; });
+    if (id.isEmpty()) {
+        // get_blocks skips a block whose body is missing, so the next
+        // returned block may not be this one's child. Hold the cursor here
+        // and retry; a body that stays missing must not stall the scan.
+        if (raw.slot != m_catchUpStuckSlot) {
+            m_catchUpStuckSlot = raw.slot;
+            m_catchUpStuckAttempts = 0;
+        }
+        if (++m_catchUpStuckAttempts < kMaxEventFetchAttempts) {
+            m_catchUpState->scannedTo = raw.slot - 1;
+            return false;
+        }
+        qWarning() << "Earned: cannot identify the block at slot" << raw.slot
+                   << "- the node is missing a block body next to it;" << claims.size()
+                   << "claim(s) in it stay uncounted";
+        return true;
+    }
+    if (m_catchUpState->knownBlocks.contains(id))
+        return true;
 
-    // The stream may have delivered some of these already. A block already
-    // recorded or queued would only cost a second event fetch.
-    QSet<QString> knownBlocks;
-    for (const ClaimLedger::Record& record : m_claims.records())
-        knownBlocks.insert(normalizeHex(record.blockId));
-    for (const PendingBlock& queued : m_pendingEventBlocks)
-        knownBlocks.insert(normalizeHex(queued.blockId));
+    PendingBlock queued;
+    queued.blockId = id;
+    queued.slot = raw.slot;
+    queued.claims = std::move(claims);
+    m_pendingEventBlocks.append(std::move(queued));
+    m_catchUpState->knownBlocks.insert(id);
+    return true;
+}
 
-    quint64 scannedTo = to;
-    bool needWiderWindow = false;
-    for (qsizetype i = 0; i < window.size(); ++i) {
-        const RawBlock& raw = window[i];
+void BlockchainBackend::catchUpStep()
+{
+    if (!stillRunning() || !m_catchUpState) {
+        m_catchUpState.reset();
+        m_catchUpInFlight = false;
+        return;
+    }
+
+    while (m_catchUpState->index < m_catchUpState->window.size()) {
+        const qsizetype i = m_catchUpState->index;
+        const CatchUpRawBlock& raw = m_catchUpState->window[i];
         QHash<QString, PendingBlock::TxClaim> claims = claimPayeesByTx(raw.block);
         for (auto it = claims.begin(); it != claims.end();) {
             const QStringList& payees = it.value().payees;
@@ -2749,64 +3010,80 @@ void BlockchainBackend::catchUpClaims()
                 it = claims.erase(it);
         }
         // Only a block with our claims needs its id, so only those pay for one.
-        if (claims.isEmpty())
+        if (claims.isEmpty()) {
+            ++m_catchUpState->index;
             continue;
+        }
 
-        QString id = raw.id;
-        BlockCheck check = BlockCheck::Verified;
-        if (id.isEmpty()) {
-            if (i + 1 < window.size()) {
-                check = checkBlockId(window[i + 1].parent, raw.slot, raw.parent);
-                if (!stillRunning())
-                    return;
-                if (check == BlockCheck::Verified)
-                    id = window[i + 1].parent;
-            } else if (raw.slot == m_libIdSlot && !m_libId.isEmpty()) {
-                id = m_libId;
-            } else {
-                // Its successor is outside the window; the next one starts here.
-                scannedTo = raw.slot - 1;
-                needWiderWindow = true;
+        if (!raw.id.isEmpty()) {
+            if (!catchUpHandleResolvedBlock(i, raw.id, BlockCheck::Verified, std::move(claims)))
                 break;
-            }
-        }
-        if (check == BlockCheck::Unavailable) {
-            // Not an answer about the block: hold the cursor, count nothing.
-            if (m_catchUpUnavailableSlot != raw.slot) {
-                m_catchUpUnavailableSlot = raw.slot;
-                qWarning() << "Earned: could not check the block at slot" << raw.slot
-                           << "- retrying on the next poll";
-            }
-            scannedTo = raw.slot - 1;
-            break;
-        }
-        if (id.isEmpty()) {
-            // get_blocks skips a block whose body is missing, so the next
-            // returned block may not be this one's child. Hold the cursor here
-            // and retry; a body that stays missing must not stall the scan.
-            if (raw.slot != m_catchUpStuckSlot) {
-                m_catchUpStuckSlot = raw.slot;
-                m_catchUpStuckAttempts = 0;
-            }
-            if (++m_catchUpStuckAttempts < kMaxEventFetchAttempts) {
-                scannedTo = raw.slot - 1;
-                break;
-            }
-            qWarning() << "Earned: cannot identify the block at slot" << raw.slot
-                       << "- the node is missing a block body next to it;" << claims.size()
-                       << "claim(s) in it stay uncounted";
+            ++m_catchUpState->index;
             continue;
         }
-        if (knownBlocks.contains(id))
-            continue;
 
-        PendingBlock queued;
-        queued.blockId = id;
-        queued.slot = raw.slot;
-        queued.claims = std::move(claims);
-        m_pendingEventBlocks.append(queued);
-        knownBlocks.insert(id);
+        if (i + 1 < m_catchUpState->window.size()) {
+            const QString candidate = m_catchUpState->window[i + 1].parent;
+            const quint64 gen = m_runGeneration;
+            QPointer<BlockchainBackend> self(this);
+            checkBlockIdAsync(
+                candidate, raw.slot, raw.parent, gen,
+                [self, gen, i, candidate, claims = std::move(claims)](BlockCheck check) mutable {
+                    if (!self || self->m_runGeneration != gen)
+                        return;
+                    if (!self->stillRunning() || !self->m_catchUpState) {
+                        self->m_catchUpState.reset();
+                        self->m_catchUpInFlight = false;
+                        return;
+                    }
+                    const QString resolvedId =
+                        (check == BlockCheck::Verified) ? candidate : QString();
+                    const bool keepGoing = self->catchUpHandleResolvedBlock(
+                        i, resolvedId, check, std::move(claims));
+                    if (keepGoing) {
+                        ++self->m_catchUpState->index;
+                        QTimer::singleShot(0, self.data(), [self, gen]() {
+                            if (self && self->m_runGeneration == gen)
+                                self->catchUpStep();
+                        });
+                    } else {
+                        self->catchUpFinish();
+                    }
+                });
+            return;
+        }
+
+        if (raw.slot == m_libIdSlot && !m_libId.isEmpty()) {
+            if (!catchUpHandleResolvedBlock(i, m_libId, BlockCheck::Verified, std::move(claims)))
+                break;
+            ++m_catchUpState->index;
+            continue;
+        }
+
+        // Its successor is outside the window; the next one starts here.
+        m_catchUpState->scannedTo = raw.slot - 1;
+        m_catchUpState->needWiderWindow = true;
+        break;
     }
+
+    catchUpFinish();
+}
+
+void BlockchainBackend::catchUpFinish()
+{
+    if (!m_catchUpState) {
+        m_catchUpInFlight = false;
+        return;
+    }
+
+    const quint64 from = m_catchUpState->from;
+    const quint64 scannedTo = m_catchUpState->scannedTo;
+    const bool needWiderWindow = m_catchUpState->needWiderWindow;
+    m_catchUpState.reset();
+    m_catchUpInFlight = false;
+
+    if (!stillRunning())
+        return;
 
     if (scannedTo < from) {
         // One lone block with our claims and nothing after it in range: widen
@@ -2823,58 +3100,105 @@ void BlockchainBackend::catchUpClaims()
     if (scannedTo == m_libSlot && !m_claims.countingSince().isEmpty())
         m_claims.setCountingSince(QString());
     saveClaims();
+    if (m_chainOnline && !m_pendingEventBlocks.isEmpty())
+        drainClaimEvents();
 }
 
-BlockchainBackend::BlockCheck BlockchainBackend::checkBlockId(const QString& candidate,
-                                                              quint64 slot, const QString& parent)
+void BlockchainBackend::checkBlockIdAsync(const QString& candidate, quint64 slot,
+                                          const QString& parent, quint64 runGeneration,
+                                          std::function<void(BlockCheck)> callback)
 {
-    if (candidate.isEmpty() || parent.isEmpty())
-        return BlockCheck::NotThisBlock;
-    if (!m_blockchainClient)
-        return BlockCheck::Unavailable;
-    const LogosResult r = result::toLogosResult(m_blockchainClient->invokeRemoteMethod(
-        BLOCKCHAIN_MODULE_NAME, QStringLiteral("get_block"), candidate));
-    if (!r.success) {
-        // The module forwards the node's message but drops its NotFound code,
-        // so the text is the only way to tell a missing block from a busy node
-        // (c-bindings/src/api/storage.rs). Anything unrecognised is retried.
-        return r.error.toString().contains(QStringLiteral("No block found for header id"))
-                   ? BlockCheck::NotThisBlock
-                   : BlockCheck::Unavailable;
+    if (candidate.isEmpty() || parent.isEmpty()) {
+        if (callback)
+            callback(BlockCheck::NotThisBlock);
+        return;
     }
-    // One block per slot on the immutable chain, and the same parent: this is
-    // the block, not a neighbour get_blocks left out.
-    QJsonParseError parseError;
-    const QJsonDocument doc = QJsonDocument::fromJson(r.value.toString().toUtf8(), &parseError);
-    if (parseError.error != QJsonParseError::NoError || !doc.isObject())
-        return BlockCheck::Unavailable;
-    const QJsonObject header = doc.object().value(QStringLiteral("header")).toObject();
-    if (jsonUint(header.value(QStringLiteral("slot"))) != slot
-        || normalizeHex(header.value(QStringLiteral("parent_block")).toString()) != parent)
-        return BlockCheck::NotThisBlock;
-    return BlockCheck::Verified;
+    if (!m_blockchainClient || !stillRunning()) {
+        if (callback)
+            callback(BlockCheck::Unavailable);
+        return;
+    }
+    QPointer<BlockchainBackend> self(this);
+    m_blockchainClient->invokeRemoteMethodAsync(
+        BLOCKCHAIN_MODULE_NAME, QStringLiteral("get_block"), QVariantList{candidate},
+        [self, slot, parent, runGeneration, cb = std::move(callback)](QVariant reply) {
+            if (!self || self->m_runGeneration != runGeneration)
+                return;
+            if (!self->stillRunning()) {
+                if (cb)
+                    cb(BlockCheck::Unavailable);
+                return;
+            }
+            const LogosResult r = result::toLogosResult(reply);
+            if (!r.success) {
+                // The module forwards the node's message but drops its NotFound code,
+                // so the text is the only way to tell a missing block from a busy node
+                // (c-bindings/src/api/storage.rs). Anything unrecognised is retried.
+                const BlockCheck verdict =
+                    r.error.toString().contains(QStringLiteral("No block found for header id"))
+                        ? BlockCheck::NotThisBlock
+                        : BlockCheck::Unavailable;
+                if (cb)
+                    cb(verdict);
+                return;
+            }
+            // One block per slot on the immutable chain, and the same parent: this is
+            // the block, not a neighbour get_blocks left out.
+            QJsonParseError parseError;
+            const QJsonDocument doc =
+                QJsonDocument::fromJson(r.value.toString().toUtf8(), &parseError);
+            if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
+                if (cb)
+                    cb(BlockCheck::Unavailable);
+                return;
+            }
+            const QJsonObject header = doc.object().value(QStringLiteral("header")).toObject();
+            const BlockCheck verdict =
+                (jsonUint(header.value(QStringLiteral("slot"))) != slot
+                 || normalizeHex(header.value(QStringLiteral("parent_block")).toString()) != parent)
+                    ? BlockCheck::NotThisBlock
+                    : BlockCheck::Verified;
+            if (cb)
+                cb(verdict);
+        },
+        Timeout());
 }
 
 void BlockchainBackend::drainClaimEvents()
 {
-    if (!m_blockchainClient || !m_claimsLoaded)
+    if (m_drainClaimsInFlight || !m_blockchainClient || !stillRunning() || !m_claimsLoaded)
         return;
 
     // Without the wallet's keys there is no telling our claims from every other
     // leader's. They arrive with the refreshAccounts fired after a successful
     // start; if that one call lost a race with a busy node, nothing would ever
-    // match again for the rest of the run, so ask again rather than quietly
-    // counting nothing.
+    // match again for the rest of the run, so ask again asynchronously rather
+    // than quietly counting nothing.
     if (m_knownAddresses.isEmpty()) {
-        refreshAccounts();
-        if (m_knownAddresses.isEmpty())
-            return;
+        refreshAccountsAsync();
+        return;
+    }
+    if (m_pendingEventBlocks.isEmpty())
+        return;
+
+    m_drainClaimsInFlight = true;
+    m_drainFetched = 0;
+    m_drainChanged = false;
+    drainClaimEventsStep();
+}
+
+void BlockchainBackend::drainClaimEventsStep()
+{
+    if (!stillRunning() || !m_blockchainClient) {
+        if (m_drainChanged)
+            saveClaims();
+        m_drainClaimsInFlight = false;
+        return;
     }
 
-    bool changed = false;
-    for (int fetched = 0; fetched < kEventFetchesPerPoll && !m_pendingEventBlocks.isEmpty();) {
+    while (m_drainFetched < kEventFetchesPerPoll && !m_pendingEventBlocks.isEmpty()) {
         PendingBlock pending = m_pendingEventBlocks.takeFirst();
-        changed = true;
+        m_drainChanged = true;
 
         // Queued before the keys were known, and now knowable: if none of the
         // claims in it pays us, it never needed an event fetch. Costs nothing
@@ -2889,40 +3213,58 @@ void BlockchainBackend::drainClaimEvents()
         if (!ours)
             continue;
 
-        ++fetched;
+        ++m_drainFetched;
         ++pending.attempts;
-        const LogosResult r = result::toLogosResult(m_blockchainClient->invokeRemoteMethod(
-            BLOCKCHAIN_MODULE_NAME, QStringLiteral("get_block_events"), pending.blockId));
-        // This call blocks in a nested event loop, so the node can have been
-        // stopped inside it — the same trap refreshStake documents. Put the
-        // block back and leave the rest of the queue for the next poll rather
-        // than reading events out of a node that is going away.
-        if (!stillRunning()) {
-            m_pendingEventBlocks.prepend(pending);
-            saveClaims();
-            return;
-        }
-        if (!r.success) {
-            // A pruned block answers NotFound and will answer it every time, so
-            // retrying is bounded. But a busy node, a timeout or a transport
-            // hiccup answers the same way, and dropping on the first failure
-            // turned every one of those into a lost reward.
-            if (pending.attempts < kMaxEventFetchAttempts) {
-                m_pendingEventBlocks.append(pending);
-            } else {
-                qWarning() << "Earned: giving up on block" << pending.blockId << "after"
-                           << pending.attempts << "attempts -" << r.error.toString();
-            }
-            continue;
-        }
-        recordClaimsFrom(r.value.toString(), pending);
+        const quint64 gen = m_runGeneration;
+        QPointer<BlockchainBackend> self(this);
+        m_blockchainClient->invokeRemoteMethodAsync(
+            BLOCKCHAIN_MODULE_NAME, QStringLiteral("get_block_events"),
+            QVariantList{pending.blockId},
+            [self, gen, pending](QVariant reply) mutable {
+                if (!self)
+                    return;
+                // If the node stopped while this call was in flight, put the
+                // block back and persist immediately so the next run picks it up.
+                if (self->m_runGeneration != gen || !self->stillRunning()) {
+                    self->m_pendingEventBlocks.prepend(pending);
+                    self->saveClaims(/*force=*/true);
+                    if (self->m_runGeneration == gen)
+                        self->m_drainClaimsInFlight = false;
+                    return;
+                }
+
+                const LogosResult r = result::toLogosResult(reply);
+                if (!r.success) {
+                    // A pruned block answers NotFound and will answer it every time, so
+                    // retrying is bounded. But a busy node, a timeout or a transport
+                    // hiccup answers the same way, and dropping on the first failure
+                    // turned every one of those into a lost reward.
+                    if (pending.attempts < kMaxEventFetchAttempts) {
+                        self->m_pendingEventBlocks.append(pending);
+                    } else {
+                        qWarning() << "Earned: giving up on block" << pending.blockId << "after"
+                                   << pending.attempts << "attempts -" << r.error.toString();
+                    }
+                } else {
+                    self->recordClaimsFrom(r.value.toString(), pending);
+                    self->publishClaims();
+                }
+
+                QTimer::singleShot(0, self.data(), [self, gen]() {
+                    if (self && self->m_runGeneration == gen)
+                        self->drainClaimEventsStep();
+                });
+            },
+            Timeout());
+        return;
     }
 
     // recordClaimsFrom saves when it records something; this covers the rest —
     // blocks resolved to nothing, discarded, or retried. Without it a restart
     // would re-fetch everything the poll just settled.
-    if (changed)
+    if (m_drainChanged)
         saveClaims();
+    m_drainClaimsInFlight = false;
 }
 
 void BlockchainBackend::recordClaimsFrom(const QString& eventsJson, const PendingBlock& block)
@@ -3065,32 +3407,97 @@ void BlockchainBackend::clearStake()
 // a blocking module call from inside the module's own delivery path.
 void BlockchainBackend::refreshStake()
 {
-    if (!m_blockchainClient || status() != Running)
+    if (m_stakeInFlight || !m_blockchainClient || !stillRunning())
         return;
 
-    const LogosResult r = result::toLogosResult(m_blockchainClient->invokeRemoteMethod(
-        BLOCKCHAIN_MODULE_NAME, QStringLiteral("wallet_get_leader_aged_notes"), QString()));
-    // Keep the last known stake on a transient failure; it is still true. A stop
-    // that landed mid-call is the opposite case — the stake was cleared on the
-    // way out of Running and must stay cleared.
-    if (!r.success || !stillRunning())
+    m_stakeInFlight = true;
+    const quint64 gen = m_runGeneration;
+    QPointer<BlockchainBackend> self(this);
+    m_blockchainClient->invokeRemoteMethodAsync(
+        BLOCKCHAIN_MODULE_NAME, QStringLiteral("wallet_get_leader_aged_notes"),
+        QVariantList{QString()},
+        [self, gen](QVariant reply) {
+            if (!self || self->m_runGeneration != gen)
+                return;
+            self->m_stakeInFlight = false;
+            // Keep the last known stake on a transient failure; it is still true. A stop
+            // that landed mid-call is the opposite case — the stake was cleared on the
+            // way out of Running and must stay cleared.
+            if (!self->stillRunning() || !self->m_chainOnline)
+                return;
+
+            const LogosResult r = result::toLogosResult(reply);
+            if (!r.success)
+                return;
+
+            const QJsonObject payload =
+                QJsonDocument::fromJson(r.value.toString().toUtf8()).object();
+            const QJsonArray notes = payload.value(QStringLiteral("notes")).toArray();
+
+            QStringList addresses;
+            for (const QJsonValue& note : notes) {
+                const QString pk =
+                    note.toObject().value(QStringLiteral("public_key")).toString();
+                if (!pk.isEmpty() && !addresses.contains(pk))
+                    addresses.append(pk);
+            }
+
+            self->setStakeTotal(payload.value(QStringLiteral("total_value")).toString());
+            self->setStakeNoteCount(notes.size());
+            self->setStakeAddresses(addresses);
+        },
+        Timeout());
+}
+
+void BlockchainBackend::scheduleBackgroundRefreshes()
+{
+    if (m_bgRefreshScheduled || !stillRunning())
+        return;
+    m_bgRefreshScheduled = true;
+    const quint64 gen = m_runGeneration;
+    QPointer<BlockchainBackend> self(this);
+    QTimer::singleShot(0, this, [self, gen]() {
+        if (!self || self->m_runGeneration != gen)
+            return;
+        self->m_bgRefreshScheduled = false;
+        if (!self->stillRunning())
+            return;
+        self->triggerBackgroundRefreshes();
+    });
+}
+
+void BlockchainBackend::triggerBackgroundRefreshes()
+{
+    if (!stillRunning())
         return;
 
-    const QJsonObject payload =
-        QJsonDocument::fromJson(r.value.toString().toUtf8()).object();
-    const QJsonArray notes = payload.value(QStringLiteral("notes")).toArray();
+    pollPowStatus();
+    refreshNetwork();
+    refreshChainId();
+    // TODO(logos-co/logos-liblogos#219). Uses async PID resolution when needed
+    // and local process_stats sampling once PID is known.
+    refreshResourceUsage();
+    refreshDiskUsage();
+    // Not gated on being online: opening it early lets claims found during a
+    // catch-up replay be written down rather than held in memory until online.
+    loadClaimLedger();
+    if (m_claimsDirty)
+        saveClaims();
 
-    QStringList addresses;
-    for (const QJsonValue& note : notes) {
-        const QString pk =
-            note.toObject().value(QStringLiteral("public_key")).toString();
-        if (!pk.isEmpty() && !addresses.contains(pk))
-            addresses.append(pk);
+    if (m_chainOnline) {
+        refreshBalancesIfStale();
+        if (blendRole() == Unknown)
+            refreshBlendRole();
+        // Unlike the blend role, stake is not acquired once: it moves with
+        // every epoch.
+        refreshStake();
+        // Draining is online-only: a catch-up replay finds claims far faster
+        // than they can be looked up, and competing with the work that gets the
+        // node online would only slow both.
+        catchUpClaims();
+        drainClaimEvents();
+        publishClaims();
     }
-
-    setStakeTotal(payload.value(QStringLiteral("total_value")).toString());
-    setStakeNoteCount(notes.size());
-    setStakeAddresses(addresses);
 }
 
 QVariantMap BlockchainBackend::getCryptarchiaInfo()
@@ -3137,46 +3544,17 @@ QVariantMap BlockchainBackend::getCryptarchiaInfo()
             applyOnlineReading(modeOnline);
             m_chainOnline = modeOnline;
             m_powServiceUp = m_powServiceUp || modeOnline;
-            // Before the seed, which is the guess this answer replaces.
-            pollPowStatus();
             applyAutoClaimSeed(modeOnline);
-            refreshNetwork();
-            refreshChainId();
-            // TODO(logos-co/logos-liblogos#219). Rides the status poll rather
-            // than owning a timer: the poll's cadence is already what the tiles
-            // render at, and the sample is a local syscall, not a module call —
-            // it cannot block on a busy node the way the calls above can.
-            refreshResourceUsage();
-            refreshDiskUsage();
-            // Not gated on being online: this is a file read, and opening it
-            // early is what lets a claim found during a catch-up replay be
-            // written down rather than held in memory until the node settles.
-            loadClaimLedger();
-            if (m_claimsDirty)
-                saveClaims();
-            if (modeOnline) {
-                refreshBalancesIfStale();
-                if (blendRole() == Unknown)
-                    refreshBlendRole();
-                // Unlike the blend role, stake is not acquired once: it moves with
-                // every epoch.
-                refreshStake();
-                // Draining is online-only: a catch-up replay finds claims far
-                // faster than they can be looked up, and competing with the
-                // work that gets the node online would only slow both. The
-                // queue is what absorbs the difference — it is persisted, so a
-                // replay's claims wait there and are resolved afterwards
-                // instead of being watched go past.
-                catchUpClaims();
-                drainClaimEvents();
-                publishClaims();
-            } else {
+            if (!modeOnline) {
                 if (blendRole() != Unknown)
                     setBlendRole(Unknown);
                 // Not online means no stake: leaving the last figure up would
                 // credit the node with weight it no longer has.
                 clearStake();
             }
+            // All secondary subsystem refreshes run asynchronously off the
+            // status poll so getCryptarchiaInfo() returns in one IPC round trip.
+            scheduleBackgroundRefreshes();
         }
     } else if (status() == Running && !m_selfStopTried && nodeShutDownItself()) {
         // The module still holds the stopped node; stopping it reconciles both.
@@ -3532,75 +3910,94 @@ void BlockchainBackend::pollClaimableRewards()
 
 void BlockchainBackend::pollPowStatus()
 {
+    if (m_powStatusInFlight)
+        return;
+
     const auto noReading = [this] {
         setPowStatusKnown(false);
         publishPowState();
     };
 
-    if (!m_blockchainClient || status() != Running || !m_powServiceUp)
+    if (!m_blockchainClient || !stillRunning() || !m_powServiceUp)
         return noReading();
 
-    logos::CallError callError;
-    const LogosResult r = result::toLogosResult(m_blockchainClient->invokeRemoteMethod(
-        BLOCKCHAIN_MODULE_NAME, QStringLiteral("pow_status"),
-        QVariantList(), Timeout(), &callError));
-    if (!r.success)
-        return noReading();
+    m_powStatusInFlight = true;
+    const quint64 gen = m_runGeneration;
+    QPointer<BlockchainBackend> self(this);
+    m_blockchainClient->invokeRemoteMethodAsync(
+        BLOCKCHAIN_MODULE_NAME, QStringLiteral("pow_status"), QVariantList{},
+        [self, gen](QVariant reply) {
+            if (!self || self->m_runGeneration != gen)
+                return;
+            self->m_powStatusInFlight = false;
+            if (!self->stillRunning() || !self->m_powServiceUp)
+                return;
 
-    const QJsonDocument doc = QJsonDocument::fromJson(r.value.toString().toUtf8());
-    if (!doc.isObject())
-        return noReading();
+            const auto clearReading = [self] {
+                self->setPowStatusKnown(false);
+                self->publishPowState();
+            };
 
-    const QJsonObject obj = doc.object();
-    const QJsonObject autoClaim = obj.value(QStringLiteral("auto_claim")).toObject();
+            const LogosResult r = result::toLogosResult(reply);
+            if (!r.success)
+                return clearReading();
 
-    const bool wasMining = m_powIsMining;
-    m_powIsMining = obj.value(QStringLiteral("is_mining")).toBool();
-    m_powAutoClaimArmed = autoClaim.value(QStringLiteral("is_armed")).toBool();
-    if (!wasMining && m_powIsMining)
-        restartClaimStallWatch();
-    setPowRewardsEnabled(obj.value(QStringLiteral("are_rewards_enabled")).toBool());
+            const QJsonDocument doc = QJsonDocument::fromJson(r.value.toString().toUtf8());
+            if (!doc.isObject())
+                return clearReading();
 
-    const QJsonObject tick = autoClaim.value(QStringLiteral("tick")).toObject();
-    const quint64 tickValue = jsonUint(tick.value(QStringLiteral("value")));
-    setAutoClaimTick(static_cast<int>(
-        std::min<quint64>(tickValue, std::numeric_limits<int>::max())));
-    setAutoClaimTickUnit(tick.value(QStringLiteral("unit")).toString());
+            const QJsonObject obj = doc.object();
+            const QJsonObject autoClaim = obj.value(QStringLiteral("auto_claim")).toObject();
 
-    QVariantList targets;
-    bool everyTargetReached = true;
-    const QJsonArray rows = autoClaim.value(QStringLiteral("targets")).toArray();
-    for (const QJsonValue& entry : rows) {
-        const QJsonObject target = entry.toObject();
-        const QString threshold = target.value(QStringLiteral("threshold")).toString();
-        const QJsonValue balanceValue = target.value(QStringLiteral("balance"));
-        const bool balanceKnown = balanceValue.isString();
-        const QString balance = balanceKnown ? balanceValue.toString() : QString();
+            const bool wasMining = self->m_powIsMining;
+            self->m_powIsMining = obj.value(QStringLiteral("is_mining")).toBool();
+            self->m_powAutoClaimArmed = autoClaim.value(QStringLiteral("is_armed")).toBool();
+            if (!wasMining && self->m_powIsMining)
+                self->restartClaimStallWatch();
+            self->setPowRewardsEnabled(obj.value(QStringLiteral("are_rewards_enabled")).toBool());
 
-        bool thresholdOk = false;
-        bool balanceOk = false;
-        const quint64 thresholdNum = threshold.toULongLong(&thresholdOk);
-        const quint64 balanceNum = balance.toULongLong(&balanceOk);
+            const QJsonObject tick = autoClaim.value(QStringLiteral("tick")).toObject();
+            const quint64 tickValue = jsonUint(tick.value(QStringLiteral("value")));
+            self->setAutoClaimTick(static_cast<int>(
+                std::min<quint64>(tickValue, std::numeric_limits<int>::max())));
+            self->setAutoClaimTickUnit(tick.value(QStringLiteral("unit")).toString());
 
-        const bool reached =
-            balanceKnown && thresholdOk && balanceOk && balanceNum >= thresholdNum;
-        everyTargetReached = everyTargetReached && reached;
+            QVariantList targets;
+            bool everyTargetReached = true;
+            const QJsonArray rows = autoClaim.value(QStringLiteral("targets")).toArray();
+            for (const QJsonValue& entry : rows) {
+                const QJsonObject target = entry.toObject();
+                const QString threshold = target.value(QStringLiteral("threshold")).toString();
+                const QJsonValue balanceValue = target.value(QStringLiteral("balance"));
+                const bool balanceKnown = balanceValue.isString();
+                const QString balance = balanceKnown ? balanceValue.toString() : QString();
 
-        QVariantMap row;
-        row[QStringLiteral("address")] =
-            normalizeHex(target.value(QStringLiteral("public_key")).toString());
-        row[QStringLiteral("thresholdLepta")] = threshold;
-        row[QStringLiteral("balanceLepta")] = balance;
-        row[QStringLiteral("balanceKnown")] = balanceKnown;
-        row[QStringLiteral("reached")] = reached;
-        row[QStringLiteral("noCap")] = threshold == QLatin1String(kMaxLepta);
-        targets.append(row);
-    }
-    setPowClaimTargets(targets);
-    m_powEveryTargetReached = !targets.isEmpty() && everyTargetReached;
+                bool thresholdOk = false;
+                bool balanceOk = false;
+                const quint64 thresholdNum = threshold.toULongLong(&thresholdOk);
+                const quint64 balanceNum = balance.toULongLong(&balanceOk);
 
-    setPowStatusKnown(true);
-    publishPowState();
+                const bool reached =
+                    balanceKnown && thresholdOk && balanceOk && balanceNum >= thresholdNum;
+                everyTargetReached = everyTargetReached && reached;
+
+                QVariantMap row;
+                row[QStringLiteral("address")] =
+                    normalizeHex(target.value(QStringLiteral("public_key")).toString());
+                row[QStringLiteral("thresholdLepta")] = threshold;
+                row[QStringLiteral("balanceLepta")] = balance;
+                row[QStringLiteral("balanceKnown")] = balanceKnown;
+                row[QStringLiteral("reached")] = reached;
+                row[QStringLiteral("noCap")] = threshold == QLatin1String(kMaxLepta);
+                targets.append(row);
+            }
+            self->setPowClaimTargets(targets);
+            self->m_powEveryTargetReached = !targets.isEmpty() && everyTargetReached;
+
+            self->setPowStatusKnown(true);
+            self->publishPowState();
+        },
+        Timeout());
 }
 
 void BlockchainBackend::publishPowState()
@@ -4091,12 +4488,9 @@ void BlockchainBackend::finishStop()
     startBlockchain();
 }
 
-void BlockchainBackend::refreshAccounts()
+void BlockchainBackend::applyKnownAddresses(const QVariant& reply)
 {
-    if (!m_blockchainClient) return;
-
-    const LogosResult r = result::toLogosResult(m_blockchainClient->invokeRemoteMethod(
-        BLOCKCHAIN_MODULE_NAME, "wallet_get_known_addresses"));
+    const LogosResult r = result::toLogosResult(reply);
 
     if (!r.success) {
         qWarning() << "refreshAccounts: failed:" << r.error.toString();
@@ -4163,20 +4557,52 @@ void BlockchainBackend::refreshAccounts()
     });
 }
 
+void BlockchainBackend::refreshAccounts()
+{
+    if (!m_blockchainClient)
+        return;
+
+    const QVariant reply = m_blockchainClient->invokeRemoteMethod(
+        BLOCKCHAIN_MODULE_NAME, "wallet_get_known_addresses");
+    applyKnownAddresses(reply);
+}
+
+void BlockchainBackend::refreshAccountsAsync()
+{
+    if (m_accountsRefreshInFlight || !m_blockchainClient || !stillRunning())
+        return;
+
+    m_accountsRefreshInFlight = true;
+    const quint64 gen = m_runGeneration;
+    QPointer<BlockchainBackend> self(this);
+    m_blockchainClient->invokeRemoteMethodAsync(
+        BLOCKCHAIN_MODULE_NAME, QStringLiteral("wallet_get_known_addresses"), QVariantList{},
+        [self, gen](QVariant reply) {
+            if (!self || self->m_runGeneration != gen)
+                return;
+            self->m_accountsRefreshInFlight = false;
+            if (!self->stillRunning())
+                return;
+            self->applyKnownAddresses(reply);
+            if (!self->m_knownAddresses.isEmpty() && self->m_chainOnline) {
+                self->catchUpClaims();
+                self->drainClaimEvents();
+            }
+        },
+        Timeout());
+}
+
 // Balances were fetched exactly once, right after refreshAccounts, so
 // walletFunded described the wallet as it stood seconds after the node came up
 // and never moved again — a node that mined its first tokens an hour later still
 // showed "Fund your wallet".
 //
-// Driven by events that mean tokens actually arrived rather than by a timer:
-// wallet_get_balance is a synchronous remote call and there is one per key, so a
-// steady poll would put six blocking calls on the status path of a node that may
-// already be too busy to answer. Throttled because a single auto-claim drain
-// settles many claims in a row, and deferred because the caller is usually the
-// block stream, which should not wait on this.
+// Steps through tracked accounts asynchronously via invokeRemoteMethodAsync so
+// balance reads never block the backend thread or fire re-entrantly inside
+// nested event loops.
 void BlockchainBackend::refreshBalancesIfStale()
 {
-    if (!m_blockchainClient || status() != Running)
+    if (m_balancesInFlight || !m_blockchainClient || !stillRunning())
         return;
     if (m_balancesSampled.isValid() && m_balancesSampled.elapsed() < kBalanceRefreshMinMs)
         return;
@@ -4194,20 +4620,57 @@ void BlockchainBackend::refreshBalancesIfStale()
     if (addresses.isEmpty())
         return;
 
-    QPointer<BlockchainBackend> self(this);
-    QTimer::singleShot(0, this, [self, addresses]() {
-        if (self)
-            self->fetchBalancesForAccounts(addresses);
-    });
+    fetchBalancesForAccounts(addresses);
 }
 
 void BlockchainBackend::fetchBalancesForAccounts(const QStringList& list)
 {
-    if (!m_blockchainClient) return;
+    if (!m_blockchainClient || !stillRunning())
+        return;
     for (const QString& address : list) {
-        if (address.isEmpty()) continue;
-        getBalance(address);
+        if (!address.isEmpty() && !m_balanceFetchQueue.contains(address))
+            m_balanceFetchQueue.append(address);
     }
+    if (m_balancesInFlight)
+        return;
+    fetchNextBalanceStep();
+}
+
+void BlockchainBackend::fetchNextBalanceStep()
+{
+    if (!m_blockchainClient || !stillRunning()) {
+        m_balanceFetchQueue.clear();
+        m_balancesInFlight = false;
+        return;
+    }
+    while (!m_balanceFetchQueue.isEmpty() && m_balanceFetchQueue.first().isEmpty())
+        m_balanceFetchQueue.removeFirst();
+    if (m_balanceFetchQueue.isEmpty()) {
+        m_balancesInFlight = false;
+        return;
+    }
+
+    const QString address = m_balanceFetchQueue.takeFirst();
+    m_balancesInFlight = true;
+    const quint64 gen = m_runGeneration;
+    QPointer<BlockchainBackend> self(this);
+    m_blockchainClient->invokeRemoteMethodAsync(
+        BLOCKCHAIN_MODULE_NAME, QStringLiteral("wallet_get_balance"), QVariantList{address},
+        [self, gen, address](QVariant reply) {
+            if (!self || self->m_runGeneration != gen)
+                return;
+            if (!self->stillRunning()) {
+                self->m_balanceFetchQueue.clear();
+                self->m_balancesInFlight = false;
+                return;
+            }
+            self->applyBalanceResult(address, reply);
+            QTimer::singleShot(0, self.data(), [self, gen]() {
+                if (self && self->m_runGeneration == gen)
+                    self->fetchNextBalanceStep();
+            });
+        },
+        Timeout());
 }
 
 // The node answers NotFound "Unknown wallet address." for a key of its own with
@@ -4219,12 +4682,9 @@ static bool isEmptyAccountAnswer(const LogosResult& r)
     return !r.success && r.error.toString().contains(QStringLiteral("Unknown wallet address"));
 }
 
-QVariantMap BlockchainBackend::getBalance(QString addressHex)
+QVariantMap BlockchainBackend::applyBalanceResult(const QString& addressHex, const QVariant& reply)
 {
-    LogosResult lr = m_blockchainClient
-        ? result::toLogosResult(m_blockchainClient->invokeRemoteMethod(
-              BLOCKCHAIN_MODULE_NAME, "wallet_get_balance", addressHex))
-        : result::err(QStringLiteral("Module not initialized."));
+    LogosResult lr = result::toLogosResult(reply);
     if (m_chainOnline && isEmptyAccountAnswer(lr))
         lr = LogosResult{true, QStringLiteral("0"), QVariant()};
 
@@ -4242,6 +4702,18 @@ QVariantMap BlockchainBackend::getBalance(QString addressHex)
     setWalletFunded(m_accountsModel->hasFunds());
     setWalletTotal(m_accountsModel->trackedTotal());
     return result::toVariantMap(lr);
+}
+
+QVariantMap BlockchainBackend::getBalance(QString addressHex)
+{
+    if (!m_blockchainClient) {
+        setWalletFunded(m_accountsModel->hasFunds());
+        setWalletTotal(m_accountsModel->trackedTotal());
+        return result::toVariantMap(result::err(QStringLiteral("Module not initialized.")));
+    }
+    const QVariant reply = m_blockchainClient->invokeRemoteMethod(
+        BLOCKCHAIN_MODULE_NAME, "wallet_get_balance", addressHex);
+    return applyBalanceResult(addressHex, reply);
 }
 
 QVariantMap BlockchainBackend::transferFunds(
