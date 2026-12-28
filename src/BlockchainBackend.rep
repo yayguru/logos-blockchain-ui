@@ -285,6 +285,17 @@ class BlockchainBackend
     SLOT(QVariantMap lezSendPrepare(QString recipient, QString amount, QString key))
     SLOT(QVariantMap lezSendSubmit(QString recipient, QString amount, QString key, QString maxFee))
     SLOT(QVariantMap lezSendStatus(QString txHash))
+    // Non-blocking LEZ RPC request-start slots. Each emits lezRequestFinished(requestId, result)
+    // when complete without stalling the backend event loop. Legacy sync slots above are kept
+    // for QtRO compatibility with older clients.
+    SLOT(void lezNetworkAsync(QString requestId))
+    SLOT(void lezSetRpcUrlAsync(QString requestId, QString url))
+    SLOT(void lezGetAccountBalanceAsync(QString requestId, QString accountBase58))
+    SLOT(void lezDepositRecipientAsync(QString requestId, QString recipient))
+    SLOT(void lezSendPrepareAsync(QString requestId, QString recipient, QString amount, QString key))
+    SLOT(void lezSendSubmitAsync(QString requestId, QString recipient, QString amount, QString key, QString maxFee))
+    SLOT(void lezSendStatusAsync(QString requestId, QString txHash))
+    SIGNAL(lezRequestFinished(QString requestId, QVariantMap result))
     // windows.16: a new wallet account. Takes verified backups of the
     // keystore, the config and lez_account.json first (Documents\LogosBackups),
     // asks the module (windows.6+) to generate a zk key and append it to
