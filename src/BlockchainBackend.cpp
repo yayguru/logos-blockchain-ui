@@ -1,4 +1,5 @@
 #include "BlockchainBackend.h"
+#include "LezRpc.h"
 #include "LezTransfer.h"
 #include "qrcodegen.hpp"
 #include "logos_api.h"
@@ -1443,14 +1444,7 @@ QString BlockchainBackend::lezRpcUrl() const
 
 bool BlockchainBackend::lezRpcUrlAllowed(const QString& text)
 {
-    const QUrl url(text);
-    if (text.isEmpty() || !url.isValid() || url.host().isEmpty())
-        return false;
-    if (url.scheme() == QLatin1String("https"))
-        return true;
-    const QString h = url.host().toLower();
-    return url.scheme() == QLatin1String("http")
-           && (h == QLatin1String("localhost") || h == QLatin1String("127.0.0.1") || h == QLatin1String("::1"));
+    return lezrpc::urlAllowed(text);
 }
 
 // One JSON-RPC call to the LEZ sequencer. Answers the raw reply body in *raw
@@ -1460,47 +1454,14 @@ bool BlockchainBackend::lezRpc(const QString& method, const QJsonArray& params,
 {
     const QString rpcUrl = lezRpcUrl();
     if (!lezRpcUrlAllowed(rpcUrl)) {
-        *error = QStringLiteral("The LEZ RPC URL must be https (or http://localhost).");
+        *error = QStringLiteral("The LEZ RPC URL must be a public https URL (or http://localhost).");
         return false;
     }
-    if (!m_net)
+    if (!m_net) {
         m_net = new QNetworkAccessManager(this);
-    QNetworkRequest req{QUrl(rpcUrl)};
-    req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
-    req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("logos-blockchain-ui"));
-    req.setTransferTimeout(15000);
-    const QJsonObject body{ { QStringLiteral("jsonrpc"), QStringLiteral("2.0") },
-                            { QStringLiteral("id"), 1 },
-                            { QStringLiteral("method"), method },
-                            { QStringLiteral("params"), params } };
-    QNetworkReply* r = m_net->post(req, QJsonDocument(body).toJson(QJsonDocument::Compact));
-    QEventLoop loop;
-    connect(r, &QNetworkReply::finished, &loop, &QEventLoop::quit);
-    QTimer::singleShot(16000, &loop, &QEventLoop::quit);
-    if (!r->isFinished())
-        loop.exec();
-    if (!r->isFinished()) {
-        r->abort();
-        r->deleteLater();
-        *error = QStringLiteral("The LEZ RPC did not answer in time.");
-        return false;
+        m_net->setRedirectPolicy(QNetworkRequest::ManualRedirectPolicy);
     }
-    const QByteArray data = r->readAll();
-    const QString netError = r->error() == QNetworkReply::NoError ? QString() : r->errorString();
-    r->deleteLater();
-    if (!netError.isEmpty() && data.isEmpty()) {
-        *error = QStringLiteral("LEZ RPC: ") + netError;
-        return false;
-    }
-    const QJsonDocument doc = QJsonDocument::fromJson(data);
-    if (!doc.isObject()) {
-        *error = QStringLiteral("LEZ RPC: unexpected answer");
-        return false;
-    }
-    *reply = doc.object();
-    if (raw)
-        *raw = data;
-    return true;
+    return lezrpc::post(m_net, rpcUrl, method, params, reply, raw, error);
 }
 
 // Which LEZ the RPC runs. The bridge deposit metadata differs:
@@ -1891,8 +1852,10 @@ void BlockchainBackend::loadBootstrapPeers(const QVariantMap& metadata)
 void BlockchainBackend::loadLezChannelId(const QVariantMap& metadata)
 {
     const QString rpc = metadata.value(QStringLiteral("lez_rpc_url")).toString().trimmed();
-    if (rpc.startsWith(QLatin1String("https://")))
+    if (lezRpcUrlAllowed(rpc))
         m_lezRpcUrl = rpc;
+    else if (!rpc.isEmpty())
+        qWarning() << "BlockchainBackend: ignoring disallowed lez_rpc_url in metadata.json:" << rpc;
 
     const QString raw =
         metadata.value(QStringLiteral("lez_channel_id")).toString().trimmed();
