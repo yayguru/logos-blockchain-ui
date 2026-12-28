@@ -187,6 +187,7 @@ Rectangle {
                     Layout.fillHeight: true
 
                     Image {
+                        objectName: "blockExpandChevron"
                         anchors.centerIn: parent
                         // triangle_down.svg's glyph fills only ~41.7% of its
                         // viewBox, so the image box must be ~2.4x the intended
@@ -198,7 +199,6 @@ Rectangle {
                         sourceSize.width: 48
                         sourceSize.height: 24
                         fillMode: Image.PreserveAspectFit
-                        opacity: 0.55
                         rotation: d.expanded ? 180 : 0
 
                         Behavior on rotation {

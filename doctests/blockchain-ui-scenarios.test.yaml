@@ -3179,6 +3179,174 @@ sections:
               property: "caption"
               value: "3 note(s) · 2 key(s)"
 
+  - title: "Stale poll status: explicit Stale badges at full opacity"
+    step: true
+    text: |
+      When the status poll goes silent (`statusStale`), the uptime label and
+      the seven poll-derived stat cards (Peers, CPU, RAM, Slot, Height, LiB,
+      TiP) stay at full opacity (`1.0`) for WCAG contrast instead of dimming.
+      Uptime appends `(Stale)` and each poll-derived card shows a `Stale`
+      badge at full opacity. No node runs: the dashboard properties are set
+      directly.
+    steps:
+      - title: "A valid config, node not started"
+        run: "sh /tmp/bcui-scenarios/mk.sh stale valid"
+      - title: "Toggle statusStale on and off"
+        ui_test:
+          launch: "nix run github:logos-blockchain/logos-blockchain-ui{release} --no-write-lock-file -- --height 1000 --user-dir /tmp/bcui-scenarios/stale/user"
+          qt_mcp: "result-mcp"
+          build_timeout: 3600
+          launch_timeout: 3600
+          tests:
+            - *loaded
+            - *pause-short
+            - name: "Show uptime and mark status stale"
+              action: set_property
+              find_by: "objectName"
+              find_value: "nodeDashboard"
+              property: "connected"
+              value: true
+            - name: "Set uptime to 45 seconds"
+              action: set_property
+              find_by: "objectName"
+              find_value: "nodeDashboard"
+              property: "uptimeSeconds"
+              value: 45
+            - name: "Mark poll status stale"
+              action: set_property
+              find_by: "objectName"
+              find_value: "nodeDashboard"
+              property: "statusStale"
+              value: true
+            - *pause-short
+            - name: "Uptime appends (Stale)"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "dashboardUptimeLabel"
+              property: "text"
+              value: "Uptime: 45s (Stale)"
+            - name: "Uptime stays at full opacity"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "dashboardUptimeLabel"
+              property: "opacity"
+              value: 1
+            - name: "Peers card stays at full opacity"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "peersCard"
+              property: "opacity"
+              value: 1
+            - name: "Peers card shows Stale badge"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "peersStaleBadge"
+              property: "visible"
+              value: true
+            - name: "Peers Stale badge text"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "peersStaleBadge"
+              property: "text"
+              value: "Stale"
+            - name: "Peers Stale badge opacity"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "peersStaleBadge"
+              property: "opacity"
+              value: 1
+            - name: "CPU card stays at full opacity"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "cpuCard"
+              property: "opacity"
+              value: 1
+            - name: "CPU card shows Stale badge"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "cpuStaleBadge"
+              property: "visible"
+              value: true
+            - name: "RAM card stays at full opacity"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "ramCard"
+              property: "opacity"
+              value: 1
+            - name: "RAM card shows Stale badge"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "ramStaleBadge"
+              property: "visible"
+              value: true
+            - name: "Slot card stays at full opacity"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "slotCard"
+              property: "opacity"
+              value: 1
+            - name: "Slot card shows Stale badge"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "slotStaleBadge"
+              property: "visible"
+              value: true
+            - name: "Height card stays at full opacity"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "heightCard"
+              property: "opacity"
+              value: 1
+            - name: "Height card shows Stale badge"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "heightStaleBadge"
+              property: "visible"
+              value: true
+            - name: "LiB card stays at full opacity"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "libCard"
+              property: "opacity"
+              value: 1
+            - name: "LiB card shows Stale badge"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "libStaleBadge"
+              property: "visible"
+              value: true
+            - name: "TiP card stays at full opacity"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "tipCard"
+              property: "opacity"
+              value: 1
+            - name: "TiP card shows Stale badge"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "tipStaleBadge"
+              property: "visible"
+              value: true
+            - name: "Clear stale state"
+              action: set_property
+              find_by: "objectName"
+              find_value: "nodeDashboard"
+              property: "statusStale"
+              value: false
+            - *pause-short
+            - name: "Uptime drops (Stale) suffix"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "dashboardUptimeLabel"
+              property: "text"
+              value: "Uptime: 45s"
+            - name: "Peers Stale badge hides"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "peersStaleBadge"
+              property: "visible"
+              value: false
+
   - title: "A node that can't reach its peers stops by itself, and the app says so"
     step: true
     text: |
