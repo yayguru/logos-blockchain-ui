@@ -142,6 +142,7 @@ ColumnLayout {
                 spacing: Theme.spacing.small
 
                 LogosText {
+                    id: userConfigLabel
                     Accessible.name: text
                     text: qsTr("User Config")
                     color: Theme.palette.text
@@ -169,6 +170,8 @@ ColumnLayout {
                     enabled: root.canChange
                     placeholderText: qsTr("No file selected")
                     text: root.userConfig
+                    Accessible.labelledBy: userConfigLabel
+                    Accessible.name: userConfigLabel.text
                 }
 
                 Connections {
@@ -201,6 +204,7 @@ ColumnLayout {
                 spacing: Theme.spacing.small
 
                 LogosText {
+                    id: deploymentConfigLabel
                     Accessible.name: text
                     text: qsTr("Deployment Config")
                     color: Theme.palette.text
@@ -227,6 +231,8 @@ ColumnLayout {
                     enabled: root.canChange
                     placeholderText: qsTr("Built-in default")
                     text: root.deploymentConfig
+                    Accessible.labelledBy: deploymentConfigLabel
+                    Accessible.name: deploymentConfigLabel.text
                 }
 
                 Connections {

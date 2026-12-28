@@ -156,13 +156,15 @@ ColumnLayout {
             ]
         }
 
-        FieldLabel { text: qsTr("From") }
+        FieldLabel { id: fromLabel; text: qsTr("From") }
 
         AccountComboBox {
             id: transferFromCombo
             objectName: "transferFromCombo"
             Layout.fillWidth: true
             implicitHeight: 40
+            Accessible.labelledBy: fromLabel
+            Accessible.name: qsTr("From account")
             background: Rectangle {
                 radius: Theme.spacing.radiusSmall
                 color: Theme.palette.backgroundSecondary

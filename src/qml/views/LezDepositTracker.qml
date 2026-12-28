@@ -420,12 +420,100 @@ LogosFrame {
             Layout.fillWidth: true
             columns: 2
             columnSpacing: Theme.spacing.small
-            rowSpacing: Theme.spacing.tiny
-            LogosTextField { id: tTx; objectName: "lezTrackTx"; Layout.fillWidth: true; Layout.columnSpan: 2; placeholderText: qsTr("Deposit tx hash (64 hex)") }
-            LogosTextField { id: tAmt; objectName: "lezTrackAmount"; Layout.fillWidth: true; placeholderText: qsTr("Amount in base units") }
-            LogosTextField { id: tAcc; objectName: "lezTrackAccount"; Layout.fillWidth: true; placeholderText: qsTr("LEZ account (base58)") }
-            LogosTextField { id: tSlot; objectName: "lezTrackSlot"; Layout.fillWidth: true; Layout.columnSpan: root.lezAuto ? 1 : 2; placeholderText: qsTr("L1 slot of the block (Explorer shows it)") }
-            LogosTextField { id: tBase; objectName: "lezTrackBaseline"; visible: root.lezAuto; Layout.fillWidth: true; placeholderText: qsTr("LEZ balance before (optional)") }
+            rowSpacing: Theme.spacing.small
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.columnSpan: 2
+                spacing: Theme.spacing.tiny
+                LogosText {
+                    id: trackTxLabel
+                    text: qsTr("Deposit tx hash")
+                    font.pixelSize: Theme.typography.secondaryText
+                    color: Theme.palette.textSecondary
+                }
+                LogosTextField {
+                    id: tTx
+                    objectName: "lezTrackTx"
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Deposit tx hash (64 hex)")
+                    Accessible.labelledBy: trackTxLabel
+                    Accessible.name: trackTxLabel.text
+                }
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: Theme.spacing.tiny
+                LogosText {
+                    id: trackAmountLabel
+                    text: qsTr("Amount (base units)")
+                    font.pixelSize: Theme.typography.secondaryText
+                    color: Theme.palette.textSecondary
+                }
+                LogosTextField {
+                    id: tAmt
+                    objectName: "lezTrackAmount"
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Amount in base units")
+                    Accessible.labelledBy: trackAmountLabel
+                    Accessible.name: trackAmountLabel.text
+                }
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: Theme.spacing.tiny
+                LogosText {
+                    id: trackAccountLabel
+                    text: qsTr("LEZ account")
+                    font.pixelSize: Theme.typography.secondaryText
+                    color: Theme.palette.textSecondary
+                }
+                LogosTextField {
+                    id: tAcc
+                    objectName: "lezTrackAccount"
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("LEZ account (base58)")
+                    Accessible.labelledBy: trackAccountLabel
+                    Accessible.name: trackAccountLabel.text
+                }
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.columnSpan: root.lezAuto ? 1 : 2
+                spacing: Theme.spacing.tiny
+                LogosText {
+                    id: trackSlotLabel
+                    text: qsTr("L1 block slot")
+                    font.pixelSize: Theme.typography.secondaryText
+                    color: Theme.palette.textSecondary
+                }
+                LogosTextField {
+                    id: tSlot
+                    objectName: "lezTrackSlot"
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("L1 slot of the block (Explorer shows it)")
+                    Accessible.labelledBy: trackSlotLabel
+                    Accessible.name: trackSlotLabel.text
+                }
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: root.lezAuto
+                spacing: Theme.spacing.tiny
+                LogosText {
+                    id: trackBaselineLabel
+                    text: qsTr("LEZ balance before (optional)")
+                    font.pixelSize: Theme.typography.secondaryText
+                    color: Theme.palette.textSecondary
+                }
+                LogosTextField {
+                    id: tBase
+                    objectName: "lezTrackBaseline"
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("LEZ balance before (optional)")
+                    Accessible.labelledBy: trackBaselineLabel
+                    Accessible.name: trackBaselineLabel.text
+                }
+            }
         }
         LogosButton {
             objectName: "lezTrackAdd"

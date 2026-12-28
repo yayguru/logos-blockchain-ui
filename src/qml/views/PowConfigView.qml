@@ -121,12 +121,14 @@ ColumnLayout {
         Layout.fillWidth: true
         spacing: Theme.spacing.small
         LogosText {
+            id: searchThreadsLabel
             text: qsTr("Search threads")
             font.pixelSize: Theme.typography.secondaryText
             color: Theme.palette.textSecondary
         }
         Item { Layout.fillWidth: true }
         LogosText {
+            id: autoThreadsLabel
             text: qsTr("Auto")
             font.pixelSize: Theme.typography.secondaryText
             color: Theme.palette.textSecondary
@@ -134,6 +136,8 @@ ColumnLayout {
         LogosSwitch {
             objectName: "powAutoThreadsSwitch"
             checked: d.autoThreads
+            Accessible.labelledBy: autoThreadsLabel
+            Accessible.name: qsTr("Auto search threads")
             onToggled: d.autoThreads = checked
         }
         LogosTextField {
@@ -141,6 +145,8 @@ ColumnLayout {
             objectName: "powMaxThreadsField"
             Layout.preferredWidth: 90.
             visible: !d.autoThreads
+            Accessible.labelledBy: searchThreadsLabel
+            Accessible.name: searchThreadsLabel.text
             Component.onCompleted: text = String(root.maxThreads)
             validator: IntValidator { bottom: 1 }
         }
@@ -154,6 +160,7 @@ ColumnLayout {
         Layout.fillWidth: true
         spacing: Theme.spacing.small
         LogosText {
+            id: maxTicketsLabel
             text: qsTr("Parallel ticket searches per block")
             font.pixelSize: Theme.typography.secondaryText
             color: Theme.palette.textSecondary
@@ -163,6 +170,8 @@ ColumnLayout {
             id: maxTicketsField
             objectName: "powMaxTicketsField"
             Layout.preferredWidth: 90
+            Accessible.labelledBy: maxTicketsLabel
+            Accessible.name: maxTicketsLabel.text
             Component.onCompleted: text = String(root.maxTicketsPerBlock)
             validator: IntValidator { bottom: 1 }
         }
@@ -176,6 +185,7 @@ ColumnLayout {
         Layout.fillWidth: true
         spacing: Theme.spacing.small
         LogosText {
+            id: claimTickLabel
             text: qsTr("Claim attempt period (seconds)")
             font.pixelSize: Theme.typography.secondaryText
             color: Theme.palette.textSecondary
@@ -185,6 +195,8 @@ ColumnLayout {
             id: claimTickField
             objectName: "powClaimTickField"
             Layout.preferredWidth: 90
+            Accessible.labelledBy: claimTickLabel
+            Accessible.name: claimTickLabel.text
             Component.onCompleted: text = String(root.claimTickSeconds)
             validator: IntValidator { bottom: 1 }
         }

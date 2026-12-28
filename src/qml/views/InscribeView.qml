@@ -292,7 +292,7 @@ ColumnLayout {
                 color: Theme.palette.textSecondary
             }
 
-            LogosText { text: qsTr("Channel key file"); color: Theme.palette.text }
+            LogosText { id: keyPathLabel; text: qsTr("Channel key file"); color: Theme.palette.text }
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Theme.spacing.small
@@ -300,6 +300,8 @@ ColumnLayout {
                     id: keyPathField
                     Layout.fillWidth: true
                     placeholderText: qsTr("Path to inscribe_key.json")
+                    Accessible.labelledBy: keyPathLabel
+                    Accessible.name: keyPathLabel.text
                 }
                 LogosButton {
                     text: qsTr("Generate")
@@ -323,18 +325,22 @@ ColumnLayout {
                 }
             }
 
-            LogosText { text: qsTr("Channel id (optional; default is LXM1 of the channel key)"); color: Theme.palette.text }
+            LogosText { id: channelIdLabel; text: qsTr("Channel id (optional; default is LXM1 of the channel key)"); color: Theme.palette.text }
             LogosTextField {
                 id: channelIdField
                 Layout.fillWidth: true
                 placeholderText: "64 hex characters"
+                Accessible.labelledBy: channelIdLabel
+                Accessible.name: channelIdLabel.text
             }
 
-            LogosText { text: qsTr("Parent message id (optional; default is the channel tip or root)"); color: Theme.palette.text }
+            LogosText { id: parentLabel; text: qsTr("Parent message id (optional; default is the channel tip or root)"); color: Theme.palette.text }
             LogosTextField {
                 id: parentField
                 Layout.fillWidth: true
                 placeholderText: "64 hex characters"
+                Accessible.labelledBy: parentLabel
+                Accessible.name: parentLabel.text
             }
 
             RowLayout {
@@ -362,6 +368,7 @@ ColumnLayout {
                 Layout.preferredHeight: 140
                 visible: d.mode === 0
                 placeholderText: qsTr("Text to write on-chain")
+                Accessible.name: qsTr("Text to write on-chain")
                 wrapMode: TextEdit.Wrap
             }
 
@@ -372,6 +379,7 @@ ColumnLayout {
                     id: filePathField
                     Layout.fillWidth: true
                     placeholderText: qsTr("File to inscribe")
+                    Accessible.name: qsTr("File to inscribe")
                     readOnly: true
                 }
                 LogosButton {
@@ -391,6 +399,7 @@ ColumnLayout {
                         objectName: "imagePathField"
                         Layout.fillWidth: true
                         placeholderText: qsTr("PNG, JPEG, GIF or WebP, up to %1 KB").arg(d.imageMaxBytes / 1024)
+                        Accessible.name: qsTr("Image to inscribe")
                         readOnly: true
                         text: d.imagePath
                     }
@@ -474,11 +483,13 @@ ColumnLayout {
                 }
             }
 
-            LogosText { text: qsTr("Fee paid from"); color: Theme.palette.text }
+            LogosText { id: fundingComboLabel; text: qsTr("Fee paid from"); color: Theme.palette.text }
             LogosComboBox {
                 id: fundingCombo
                 Layout.fillWidth: true
                 implicitHeight: 40
+                Accessible.labelledBy: fundingComboLabel
+                Accessible.name: fundingComboLabel.text
                 // Use the published accountRows list (address/label), not a freshly
                 // allocated string array. Rebuilding a string model on every
                 // accountRows publish (balance refresh) resets currentIndex to -1,
@@ -493,11 +504,13 @@ ColumnLayout {
                 }
             }
 
-            LogosText { text: qsTr("Max fee (optional)"); color: Theme.palette.text }
+            LogosText { id: maxFeeLabel; text: qsTr("Max fee (optional)"); color: Theme.palette.text }
             LogosTextField {
                 id: maxFeeField
                 Layout.fillWidth: true
                 placeholderText: qsTr("Automatic: twice the estimate. Or type a limit in %1, e.g. 0.00001").arg(Units.SYMBOL)
+                Accessible.labelledBy: maxFeeLabel
+                Accessible.name: maxFeeLabel.text
             }
             LogosText {
                 visible: maxFeeField.text.trim().length > 0
@@ -542,8 +555,14 @@ ColumnLayout {
             RowLayout {
                 visible: d.estimatedFee.length > 0
                 spacing: Theme.spacing.small
-                LogosSwitch { id: confirmBox; checked: false }
+                LogosSwitch {
+                    id: confirmBox
+                    checked: false
+                    Accessible.labelledBy: confirmBoxLabel
+                    Accessible.name: confirmBoxLabel.text
+                }
                 LogosText {
+                    id: confirmBoxLabel
                     Accessible.name: text
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap

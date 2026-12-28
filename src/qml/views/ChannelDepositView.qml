@@ -304,6 +304,7 @@ ColumnLayout {
         Layout.fillWidth: true
         model: root.accountRows
         implicitHeight: 40
+        Accessible.name: qsTr("Account")
         background: Rectangle {
             radius: Theme.spacing.radiusSmall
             color: Theme.palette.backgroundSecondary
@@ -383,12 +384,14 @@ ColumnLayout {
                 wrapMode: Text.WordWrap
             }
 
-            FieldLabel { text: qsTr("Deposit from") }
+            FieldLabel { id: depositFromLabel; text: qsTr("Deposit from") }
 
             AccountPicker {
                 objectName: "depositSourcePicker"
                 placeholderText: qsTr("Choose an account")
                 address: d.selectedAddress
+                Accessible.labelledBy: depositFromLabel
+                Accessible.name: depositFromLabel.text
                 onPicked: function(address) {
                     d.selectedAddress = address
                     if (address.length === 0)
@@ -420,6 +423,7 @@ ColumnLayout {
                     spacing: Theme.spacing.medium
 
                     LogosText {
+                        id: channelIdLabel
                         text: qsTr("Channel ID hex")
                         font.pixelSize: Theme.typography.secondaryText
                     }
@@ -441,6 +445,8 @@ ColumnLayout {
                     Layout.fillWidth: true
                     placeholderText: qsTr("64 hex characters")
                     readOnly: lezChannelCheck.checked
+                    Accessible.labelledBy: channelIdLabel
+                    Accessible.name: channelIdLabel.text
                     validator: RegularExpressionValidator {
                         regularExpression: d.addressHexRegExp
                     }
@@ -456,15 +462,17 @@ ColumnLayout {
                     wrapMode: Text.WordWrap
                 }
 
-                FieldLabel { text: qsTr("Change goes to") }
+                FieldLabel { id: changeGoesToLabel; text: qsTr("Change goes to") }
                 AccountPicker {
                     objectName: "depositChangeKeyPicker"
                     placeholderText: qsTr("Choose an account")
                     address: d.changeKey
+                    Accessible.labelledBy: changeGoesToLabel
+                    Accessible.name: changeGoesToLabel.text
                     onPicked: function(address) { d.changeKey = address }
                 }
 
-                FieldLabel { text: qsTr("Accounts funding the gas fee") }
+                FieldLabel { id: fundingAccountsLabel; text: qsTr("Accounts funding the gas fee") }
 
                 LogosText {
                     Layout.fillWidth: true
@@ -487,6 +495,8 @@ ColumnLayout {
                         placeholderText: qsTr("Account…")
                         model: root.accountRows
                         address: d.pendingFundingKey
+                        Accessible.labelledBy: fundingAccountsLabel
+                        Accessible.name: fundingAccountsLabel.text
                         onPicked: function(address) { d.pendingFundingKey = address }
                     }
 
@@ -568,6 +578,7 @@ ColumnLayout {
                 }
 
                 LogosText {
+                    id: maxFeeLabel
                     text: qsTr("Max tx fee")
                     font.pixelSize: Theme.typography.secondaryText
                 }
@@ -575,6 +586,8 @@ ColumnLayout {
                     id: maxFeeField
                     Layout.fillWidth: true
                     placeholderText: qsTr("Maximum transaction fee (%1), e.g. 0.00001 or 0,00001").arg(Units.SYMBOL)
+                    Accessible.labelledBy: maxFeeLabel
+                    Accessible.name: maxFeeLabel.text
                 }
                 LogosText {
                     readonly property var pa: Units.parseAmount(maxFeeField.text)
@@ -588,6 +601,7 @@ ColumnLayout {
                 }
 
                 LogosText {
+                    id: metadataLabel
                     text: qsTr("Metadata (base58, optional)")
                     font.pixelSize: Theme.typography.secondaryText
                 }
@@ -595,6 +609,8 @@ ColumnLayout {
                     id: metadataField
                     Layout.fillWidth: true
                     placeholderText: qsTr("Base58-encoded metadata bytes")
+                    Accessible.labelledBy: metadataLabel
+                    Accessible.name: metadataLabel.text
                 }
                 LogosText {
                     Layout.fillWidth: true
@@ -629,6 +645,7 @@ ColumnLayout {
                 }
 
                 LogosText {
+                    id: tipLabel
                     text: qsTr("Optional tip hex (leave empty for current tip)")
                     font.pixelSize: Theme.typography.secondaryText
                 }
@@ -639,6 +656,8 @@ ColumnLayout {
                         id: tipField
                         Layout.fillWidth: true
                         placeholderText: qsTr("64 hex characters")
+                        Accessible.labelledBy: tipLabel
+                        Accessible.name: tipLabel.text
                         validator: RegularExpressionValidator {
                             regularExpression: d.addressHexRegExp
                         }
