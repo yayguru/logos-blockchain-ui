@@ -611,13 +611,13 @@ Item {
             }
         }
 
-        // Tiles fed by the status poll go dim when it stops answering. Without
-        // this the hero says "I can't see the node" while four tiles carry on
-        // presenting frozen numbers as though they were live. Peers rides along
-        // with them — the backend refreshes it from the same poll. Only the
-        // poll-derived ones: Balance, Vouchers, Blend, Peer ID and Epoch come
-        // from elsewhere and are not stale just because this poll is.
-        readonly property real infoOpacity: root.statusStale ? 0.45 : 1.0
+        // Poll-derived tiles keep full opacity when the status poll stops
+        // answering (WCAG 2.2 SC 1.4.3 / 1.4.11) and instead mark themselves
+        // with an explicit Stale badge (SC 1.4.1) and secondary value color.
+        // Only the poll-derived ones: Balance, Vouchers, Blend, Peer ID and
+        // Epoch come from elsewhere and are not stale just because this poll is.
+        readonly property color staleValueColor:
+            root.statusStale ? Theme.palette.textSecondary : Theme.palette.text
 
         // The longest value a tile has to hold decides the column count: below
         // this the grid drops a column instead of squeezing the number.
@@ -745,12 +745,13 @@ Item {
                             spacing: Theme.spacing.tiny
 
                             LogosText {
+                                objectName: "dashboardUptimeLabel"
                                 Layout.alignment: Qt.AlignRight
                                 visible: d.showUptime
                                 text: qsTr("Uptime: %1").arg(d.uptimeText(root.uptimeSeconds))
+                                      + (root.statusStale ? qsTr(" (Stale)") : "")
                                 color: Theme.palette.textSecondary
-                                font.pixelSize: Theme.typography.secondaryText    
-                                opacity: d.infoOpacity
+                                font.pixelSize: Theme.typography.secondaryText
                             }
 
                             LogosText {
@@ -923,17 +924,20 @@ Item {
                 }
 
                 LogosStatCard {
+                    objectName: "peersCard"
                     Layout.fillWidth: true
                     Layout.preferredWidth: 1
                     Layout.minimumWidth: d.minTileWidth
                     label: qsTr("Peers")
-                    opacity: d.infoOpacity
                     value: root.peerCount >= 0 ? String(root.peerCount) : qsTr("—")
-                    valueColor: root.peerCount === 0 ? Theme.palette.error
-                                                     : Theme.palette.text
+                    valueColor: root.statusStale
+                                ? Theme.palette.textSecondary
+                                : (root.peerCount === 0 ? Theme.palette.error
+                                                        : Theme.palette.text)
                     caption: root.connectionCount >= 0
                              ? qsTr("%n connection(s)", "", root.connectionCount) : ""
                     labelTrailing: [
+                        StaleBadge { objectName: "peersStaleBadge"; visible: root.statusStale },
                         LogosInfoButton {
                             title: qsTr("Peers")
                             dialogContentItem: InfoSections { info: InfoContent.peers }
@@ -988,16 +992,18 @@ Item {
                 }
 
                 LogosStatCard {
+                    objectName: "cpuCard"
                     Layout.fillWidth: true
                     Layout.preferredWidth: 1
                     Layout.minimumWidth: d.minTileWidth
                     label: qsTr("CPU")
-                    opacity: d.infoOpacity
                     value: d.cpuText
+                    valueColor: d.staleValueColor
                     caption: d.cpuCaption
                     flashOnChange: true
                     flashColor: Theme.palette.success
                     labelTrailing: [
+                        StaleBadge { objectName: "cpuStaleBadge"; visible: root.statusStale },
                         LogosInfoButton {
                             title: qsTr("CPU")
                             dialogContentItem: InfoSections { info: InfoContent.cpu }
@@ -1006,16 +1012,18 @@ Item {
                 }
 
                 LogosStatCard {
+                    objectName: "ramCard"
                     Layout.fillWidth: true
                     Layout.preferredWidth: 1
                     Layout.minimumWidth: d.minTileWidth
                     label: qsTr("RAM")
-                    opacity: d.infoOpacity
                     value: root.nodeMemoryMb >= 0 ? d.sizeText(root.nodeMemoryMb)
                                                   : qsTr("—")
+                    valueColor: d.staleValueColor
                     flashOnChange: true
                     flashColor: Theme.palette.success
                     labelTrailing: [
+                        StaleBadge { objectName: "ramStaleBadge"; visible: root.statusStale },
                         LogosInfoButton {
                             title: qsTr("RAM")
                             dialogContentItem: InfoSections { info: InfoContent.ram }
@@ -1046,15 +1054,17 @@ Item {
                 }
 
                 LogosStatCard {
+                    objectName: "slotCard"
                     Layout.fillWidth: true
                     Layout.preferredWidth: 1
                     Layout.minimumWidth: d.minTileWidth
                     label: qsTr("Slot")
-                    opacity: d.infoOpacity
                     value: d.num("slot")
+                    valueColor: d.staleValueColor
                     flashOnChange: true
                     flashColor: Theme.palette.success
                     labelTrailing: [
+                        StaleBadge { objectName: "slotStaleBadge"; visible: root.statusStale },
                         LogosInfoButton {
                             title: qsTr("Slot")
                             dialogContentItem: InfoSections { info: InfoContent.slot }
@@ -1066,15 +1076,17 @@ Item {
                 }
 
                 LogosStatCard {
+                    objectName: "heightCard"
                     Layout.fillWidth: true
                     Layout.preferredWidth: 1
                     Layout.minimumWidth: d.minTileWidth
                     label: qsTr("Height")
-                    opacity: d.infoOpacity
                     value: d.num("height")
+                    valueColor: d.staleValueColor
                     flashOnChange: true
                     flashColor: Theme.palette.success
                     labelTrailing: [
+                        StaleBadge { objectName: "heightStaleBadge"; visible: root.statusStale },
                         LogosInfoButton {
                             title: qsTr("Height")
                             dialogContentItem: InfoSections { info: InfoContent.height }
@@ -1086,17 +1098,19 @@ Item {
                 }
 
                 LogosStatCard {
+                    objectName: "libCard"
                     Layout.fillWidth: true
                     Layout.preferredWidth: 1
                     Layout.minimumWidth: d.minTileWidth
                     label: qsTr("LiB")
-                    opacity: d.infoOpacity
                     value: d.shorten(d.raw("lib"))
+                    valueColor: d.staleValueColor
                     // lib_slot rides along with the hash it belongs to: both
                     // describe the last irreversible block.
                     caption: d.field("lib_slot") !== undefined
                              ? qsTr("slot %1").arg(d.num("lib_slot")) : ""
                     labelTrailing: [
+                        StaleBadge { objectName: "libStaleBadge"; visible: root.statusStale },
                         LogosInfoButton {
                             title: qsTr("LiB — Last Immutable Block")
                             dialogContentItem: InfoSections { info: InfoContent.lib }
@@ -1111,13 +1125,15 @@ Item {
                 }
 
                 LogosStatCard {
+                    objectName: "tipCard"
                     Layout.fillWidth: true
                     Layout.preferredWidth: 1
                     Layout.minimumWidth: d.minTileWidth
                     label: qsTr("TiP")
-                    opacity: d.infoOpacity
                     value: d.shorten(d.raw("tip"))
+                    valueColor: d.staleValueColor
                     labelTrailing: [
+                        StaleBadge { objectName: "tipStaleBadge"; visible: root.statusStale },
                         LogosInfoButton {
                             title: qsTr("TiP — Tip")
                             dialogContentItem: InfoSections { info: InfoContent.tip }
@@ -1129,5 +1145,14 @@ Item {
                 }
             }
         }
+    }
+
+    component StaleBadge: LogosBadge {
+        text: qsTr("Stale")
+        radius: Theme.spacing.radiusMedium
+        backgroundColor: Theme.palette.backgroundButton
+        borderColor: Theme.palette.borderHairline
+        labelItem.color: Theme.palette.text
+        labelItem.font.pixelSize: Theme.typography.secondaryText
     }
 }
