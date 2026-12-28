@@ -15,6 +15,9 @@ class QNetworkAccessManager;
 #include <QVariantList>
 #include <QVariantMap>
 
+#include <atomic>
+#include <memory>
+
 #include "rep_BlockchainBackend_source.h"
 
 #include "AccountsModel.h"
@@ -27,6 +30,20 @@ class LogosAPI;
 class LogosAPIClient;
 class QJsonObject;
 class QTimer;
+
+// Short-lived signal relay for background disk usage walks. Created per sample
+// on the backend thread, connected via Qt::QueuedConnection so Qt automatically
+// disconnects if BlockchainBackend is destroyed while a walk is in flight, and
+// scheduled for deletion via deleteLater() once the worker finishes.
+class DiskUsageWorker : public QObject
+{
+    Q_OBJECT
+public:
+    explicit DiskUsageWorker(QObject* parent = nullptr) : QObject(parent) {}
+
+signals:
+    void finished(quint64 generation, double usedMb, double freeMb);
+};
 
 // Source-side implementation of the BlockchainBackend .rep interface.
 //
@@ -334,6 +351,8 @@ private:
     // view asks for "a new node", not for a path.
     [[nodiscard]] QString nextNodeFolder() const;
     void refreshDiskUsage();
+    void applyDiskSample(quint64 generation, double usedMb, double freeMb);
+    void invalidateDiskSample();
     // Re-checked AFTER every blocking module call, not just before one. See the
     // definition: the sync call spins a nested event loop, so a stop can run to
     // completion while the reply is in flight.
@@ -414,8 +433,11 @@ private:
     // Whether a CPU sample has been taken for the current PID. The first one of
     // any process has nothing to diff against and reports 0.0.
     bool m_cpuSampledOnce = false;
-    // When the data-dir walk last ran. Invalid until the first one.
+    // When the last completed data-dir walk finished. Invalid until the first one.
     QElapsedTimer m_diskSampled;
+    bool m_diskSampleInFlight = false;
+    quint64 m_diskSampleGeneration = 0;
+    std::shared_ptr<std::atomic<bool>> m_diskSampleCancel;
     QVariantMap readAccountRoles(const QString& configPath);
     // Public-half keystore titles, or empty. Never fails loudly: titles are
     // decoration and the keystore is expected to become password-protected.
