@@ -43,6 +43,7 @@
 #include <QSignalBlocker>
 #include <QStorageInfo>
 #include <QThread>
+#include <QThreadPool>
 #include <QTimer>
 #include <QUrl>
 #include <QVariant>
@@ -1108,6 +1109,7 @@ BlockchainBackend::BlockchainBackend(LogosAPI* logosAPI, QObject* parent)
         appSettings()->setValue("userConfigPath", userConfig());
         // Derived from the config's location, so they move with it.
         setNodeDataDir(nodeDatabaseDir());
+        invalidateDiskSample();
         setDatabaseResetError(QString());
         setNodeKeystorePath(nodeKeystorePath());
         // A different config means different keys and different jobs for them,
@@ -1582,6 +1584,10 @@ QVariantMap BlockchainBackend::lezGetAccountBalance(QString accountBase58)
 
 BlockchainBackend::~BlockchainBackend()
 {
+    // Cancel any in-flight disk usage walk before early returns so the worker
+    // exits promptly and never delivers results to a dying backend.
+    invalidateDiskSample();
+
     // Claims noticed since the last throttled save would otherwise wait for
     // the catch-up scan of the next run.
     if (m_claimsDirty)
@@ -2173,36 +2179,96 @@ QVariantMap BlockchainBackend::showInFolder(QString path)
     return result::toVariantMap(LogosResult{true, QDir::toNativeSeparators(fi.absoluteFilePath()), QVariant()});
 }
 
+struct DiskUsageSample {
+    double usedMb = -1.0;
+    double freeMb = -1.0;
+    bool cancelled = false;
+};
+
+static DiskUsageSample measureDiskUsage(const QString& base,
+                                        const std::atomic<bool>* cancel)
+{
+    DiskUsageSample sample;
+    qint64 total = 0;
+    QDirIterator it(base, QDir::Files | QDir::NoDotAndDotDot | QDir::Hidden,
+                    QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        if (cancel && cancel->load(std::memory_order_relaxed)) {
+            sample.cancelled = true;
+            return sample;
+        }
+        it.next();
+        total += it.fileInfo().size();
+    }
+    if (cancel && cancel->load(std::memory_order_relaxed)) {
+        sample.cancelled = true;
+        return sample;
+    }
+    sample.usedMb = static_cast<double>(total) / (1024.0 * 1024.0);
+
+    // Free space is the number that matters: running out does not slow the node
+    // down, it corrupts the chain db (see the "Storage backend error" rule).
+    const QStorageInfo storage(base);
+    sample.freeMb = storage.isValid()
+                        ? static_cast<double>(storage.bytesAvailable()) / (1024.0 * 1024.0)
+                        : -1.0;
+    return sample;
+}
+
+void BlockchainBackend::invalidateDiskSample()
+{
+    ++m_diskSampleGeneration;
+    if (m_diskSampleCancel)
+        m_diskSampleCancel->store(true, std::memory_order_relaxed);
+    m_diskSampleCancel.reset();
+    m_diskSampleInFlight = false;
+    m_diskSampled.invalidate();
+}
+
+void BlockchainBackend::applyDiskSample(quint64 generation, double usedMb, double freeMb)
+{
+    if (generation != m_diskSampleGeneration)
+        return;
+    m_diskSampleInFlight = false;
+    m_diskSampleCancel.reset();
+    m_diskSampled.restart();
+    setNodeDiskUsedMb(usedMb);
+    setNodeDiskFreeMb(freeMb);
+}
+
 void BlockchainBackend::refreshDiskUsage()
 {
     // The walk is the expensive part — thousands of SST files on a long chain —
-    // so it runs on its own slow cadence rather than every status poll.
+    // so it runs off the main thread on its own slow cadence rather than every
+    // status poll. Skip overlapping polls while a previous walk is still in flight.
+    if (m_diskSampleInFlight)
+        return;
     if (m_diskSampled.isValid() && m_diskSampled.elapsed() < kDiskSampleIntervalMs)
         return;
 
     const QString base = nodeFolder();
     if (base.isEmpty()) {
+        invalidateDiskSample();
         setNodeDiskUsedMb(-1.0);
         setNodeDiskFreeMb(-1.0);
         return;
     }
-    m_diskSampled.restart();
 
-    qint64 total = 0;
-    QDirIterator it(base, QDir::Files | QDir::NoDotAndDotDot | QDir::Hidden,
-                    QDirIterator::Subdirectories);
-    while (it.hasNext()) {
-        it.next();
-        total += it.fileInfo().size();
-    }
-    setNodeDiskUsedMb(static_cast<double>(total) / (1024.0 * 1024.0));
+    const quint64 generation = ++m_diskSampleGeneration;
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    m_diskSampleCancel = cancel;
+    m_diskSampleInFlight = true;
 
-    // Free space is the number that matters: running out does not slow the node
-    // down, it corrupts the chain db (see the "Storage backend error" rule).
-    const QStorageInfo storage(base);
-    setNodeDiskFreeMb(storage.isValid()
-                          ? static_cast<double>(storage.bytesAvailable()) / (1024.0 * 1024.0)
-                          : -1.0);
+    auto* worker = new DiskUsageWorker();
+    connect(worker, &DiskUsageWorker::finished, this,
+            &BlockchainBackend::applyDiskSample, Qt::QueuedConnection);
+
+    QThreadPool::globalInstance()->start([worker, base, generation, cancel]() {
+        const DiskUsageSample sample = measureDiskUsage(base, cancel.get());
+        if (!sample.cancelled && !cancel->load(std::memory_order_relaxed))
+            emit worker->finished(generation, sample.usedMb, sample.freeMb);
+        worker->deleteLater();
+    });
 }
 
 void BlockchainBackend::refreshResourceUsage()
@@ -3994,7 +4060,7 @@ bool BlockchainBackend::removeNodeDatabase()
     }
     const bool removed = QDir(aside).removeRecursively();
     setNodeDataDir(nodeDatabaseDir());
-    m_diskSampled.invalidate();
+    invalidateDiskSample();
     if (!removed) {
         setDatabaseResetError(
             tr("The database is reset, but %1 could not be removed completely. Delete it by hand.")
