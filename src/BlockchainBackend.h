@@ -21,6 +21,7 @@ class QNetworkAccessManager;
 #include "BlockModel.h"
 #include "ClaimLedger.h"
 #include "ClaimsModel.h"
+#include "FileAccessGuard.h"
 #include "LezDepositIndex.h"
 
 class LogosAPI;
@@ -124,7 +125,10 @@ public slots:
     QVariantMap getNodeAutostart() override;
     QVariantMap lezGetAccountBalance(QString accountBase58) override;
     QVariantMap powSetMaxThreads(QString maxThreads) override;
-    QVariantMap inspectFile(QString path) override;
+    QVariantMap pickImageFile() override;
+    QVariantMap registerImageFile(QString path) override;
+    void releaseFileHandle(QString handle) override;
+    QVariantMap inspectFile(QString handle) override;
     QVariantMap imagePreviewFromHex(QString hex) override;
     QVariantMap lezAccount() override;
     QVariantMap lezCreateAccount() override;
@@ -222,6 +226,7 @@ private:
     // The plugin folder from the host (setModuleContext). Image previews are
     // cached under it because the QML sandbox only loads files from there.
     QString m_modulePath;
+    fileguard::ApprovedFileRegistry m_approvedFiles;
     [[nodiscard]] QString cacheImageBytes(const QByteArray& bytes, const QString& kind);
     QNetworkAccessManager* m_net = nullptr;
     void fetchBalancesForAccounts(const QStringList& list);

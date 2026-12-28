@@ -24,6 +24,8 @@ logos_module(
         src/ClaimLedger.cpp
         src/ClaimsModel.h
         src/ClaimsModel.cpp
+        src/FileAccessGuard.h
+        src/FileAccessGuard.cpp
         src/LezKeys.h
         src/LezKeys.cpp
         src/LezDepositIndex.h

@@ -102,6 +102,7 @@ ColumnLayout {
     onNodeRunningChanged: d.tryAutoIdent()
     onNodeDataDirChanged: d.tryAutoIdent()
     Component.onCompleted: d.tryAutoIdent()
+    Component.onDestruction: d.clearImageSelection()
 
     QtObject {
         id: d
@@ -113,8 +114,13 @@ ColumnLayout {
         property string signer: ""
         property string txHash: ""
         property int mode: 0 // 0 text, 1 file, 2 image
-        // Image mode: what the picked file is, checked before any estimate.
-        property string imagePath: ""
+        onModeChanged: {
+            if (mode !== 2)
+                clearImageSelection()
+        }
+        // Image mode: opaque handle and display filename from backend-mediated selection.
+        property string imageHandle: ""
+        property string imageDisplayName: ""
         property string imageKind: ""
         property real imageSize: -1
         property string imageError: ""
@@ -122,8 +128,69 @@ ColumnLayout {
         property int imageWidth: 0
         property int imageHeight: 0
         readonly property int imageMaxBytes: 512 * 1024
-        function pickImage(path) {
-            imagePath = path
+        function clearImageSelection() {
+            if (imageHandle.length && root.chain && typeof root.chain.releaseFileHandle === "function")
+                root.chain.releaseFileHandle(imageHandle)
+            imageHandle = ""
+            imageDisplayName = ""
+            imageKind = ""
+            imageSize = -1
+            imageError = ""
+            imageDataUrl = ""
+            imageWidth = 0
+            imageHeight = 0
+            estimatedFee = ""
+        }
+        function chooseImage() {
+            if (!root.chain || !root.chain.inspectAvailable) {
+                imageError = qsTr("This backend cannot check image files; update the app.")
+                return
+            }
+            if (root.chain.pickImageAvailable) {
+                root.chain.pickImageFile(function(ok, v) {
+                    if (!ok) {
+                        imageError = String(v)
+                        return
+                    }
+                    if (v && v.cancelled)
+                        return
+                    if (v && v.unavailable) {
+                        imageDialog.open()
+                        return
+                    }
+                    if (v && v.handle)
+                        inspectImageHandle(String(v.handle), String(v.name || ""))
+                    else
+                        imageError = qsTr("Could not select the image file.")
+                })
+                return
+            }
+            imageDialog.open()
+        }
+        function registerFallbackImage(selectedUrl) {
+            if (!root.chain || !root.chain.registerImageAvailable) {
+                imageError = qsTr("This backend cannot check image files; update the app.")
+                return
+            }
+            root.chain.registerImageFile(selectedUrl, function(ok, v) {
+                if (!ok) {
+                    clearImageSelection()
+                    imageError = String(v)
+                    return
+                }
+                if (v && v.handle)
+                    inspectImageHandle(String(v.handle), String(v.name || ""))
+                else
+                    imageError = qsTr("File is not an approved local image.")
+            })
+        }
+        function inspectImageHandle(handle, displayName) {
+            if (imageHandle.length && imageHandle !== handle && root.chain
+                    && typeof root.chain.releaseFileHandle === "function") {
+                root.chain.releaseFileHandle(imageHandle)
+            }
+            imageHandle = handle
+            imageDisplayName = displayName
             imageKind = ""
             imageSize = -1
             imageError = ""
@@ -135,8 +202,14 @@ ColumnLayout {
                 imageError = qsTr("This backend cannot check image files; update the app.")
                 return
             }
-            root.chain.inspectFile(path, function(ok, v) {
-                if (!ok) { imageError = String(v); return }
+            root.chain.inspectFile(handle, function(ok, v) {
+                if (!ok) {
+                    clearImageSelection()
+                    imageError = String(v)
+                    return
+                }
+                if (v.name)
+                    imageDisplayName = String(v.name)
                 imageKind = String(v.kind || "")
                 imageSize = Number(v.size || 0)
                 imageDataUrl = String(v.previewUrl || "")
@@ -240,7 +313,7 @@ ColumnLayout {
             if (d.mode === 1) {
                 req.payload_path = filePathField.text.trim()
             } else if (d.mode === 2) {
-                req.payload_path = d.imagePath
+                req.payload_handle = d.imageHandle
             } else {
                 var utf8 = unescape(encodeURIComponent(textArea.text))
                 var hex = ""
@@ -256,7 +329,7 @@ ColumnLayout {
                 return qsTr("Choose or generate a channel key file first.")
             if (d.mode === 1 && !filePathField.text.trim().length)
                 return qsTr("Choose a file to inscribe.")
-            if (d.mode === 2 && !d.imagePath.length)
+            if (d.mode === 2 && !d.imageHandle.length)
                 return qsTr("Choose an image to inscribe.")
             if (d.mode === 2 && (d.imageError.length || d.imageSize < 0))
                 return d.imageError.length ? d.imageError : qsTr("Checking the image…")
@@ -392,18 +465,18 @@ ColumnLayout {
                         Layout.fillWidth: true
                         placeholderText: qsTr("PNG, JPEG, GIF or WebP, up to %1 KB").arg(d.imageMaxBytes / 1024)
                         readOnly: true
-                        text: d.imagePath
+                        text: d.imageDisplayName
                     }
                     LogosButton {
                         objectName: "imageBrowseButton"
                         text: qsTr("Choose image")
-                        onClicked: imageDialog.open()
+                        onClicked: d.chooseImage()
                     }
                 }
                 Image {
                     id: imagePreview
                     objectName: "imagePreview"
-                    visible: d.imagePath.length > 0 && d.imageError.length === 0 && status !== Image.Error
+                    visible: d.imageHandle.length > 0 && d.imageError.length === 0 && status !== Image.Error
                     Layout.preferredHeight: visible ? Math.min(220, Math.max(48, implicitHeight)) : 0
                     Layout.preferredWidth: visible ? Math.min(360, implicitWidth) : 0
                     fillMode: Image.PreserveAspectFit
@@ -416,7 +489,7 @@ ColumnLayout {
                 }
                 LogosText {
                     Accessible.name: text
-                    visible: d.imagePath.length > 0 && d.imageError.length === 0 && d.imageSize >= 0
+                    visible: d.imageHandle.length > 0 && d.imageError.length === 0 && d.imageSize >= 0
                     text: qsTr("%1 · %2 KB%3").arg(d.imageKind.toUpperCase()).arg((d.imageSize / 1024).toFixed(1))
                               .arg(imagePreview.status === Image.Ready
                                    ? (d.imageWidth > 0 ? qsTr(" · %1×%2 px").arg(d.imageWidth).arg(d.imageHeight) : "")
@@ -449,14 +522,7 @@ ColumnLayout {
                 title: qsTr("Select an image to inscribe")
                 fileMode: FileDialog.OpenFile
                 nameFilters: [qsTr("Images (*.png *.jpg *.jpeg *.gif *.webp)")]
-                onAccepted: {
-                    var u = selectedFile.toString()
-                    if (u.indexOf("file://") === 0)
-                        u = u.substring(7)
-                    if (u.indexOf("/") === 0 && u.length > 2 && u[2] === ":")
-                        u = u.substring(1)
-                    d.pickImage(decodeURIComponent(u))
-                }
+                onAccepted: d.registerFallbackImage(selectedFile.toString())
             }
 
             FileDialog {
