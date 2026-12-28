@@ -15,6 +15,9 @@ class QNetworkAccessManager;
 #include <QVariantList>
 #include <QVariantMap>
 
+#include <functional>
+#include <memory>
+
 #include "rep_BlockchainBackend_source.h"
 
 #include "AccountsModel.h"
@@ -224,12 +227,19 @@ private:
     QString m_modulePath;
     [[nodiscard]] QString cacheImageBytes(const QByteArray& bytes, const QString& kind);
     QNetworkAccessManager* m_net = nullptr;
+    void scheduleBackgroundRefreshes();
+    void triggerBackgroundRefreshes();
+    void refreshAccountsAsync();
+    void applyKnownAddresses(const QVariant& reply);
     void fetchBalancesForAccounts(const QStringList& list);
+    void fetchNextBalanceStep();
+    QVariantMap applyBalanceResult(const QString& addressHex, const QVariant& reply);
     // Re-reads every tracked balance, throttled. Without this walletFunded is a
     // snapshot from node-start and the lifecycle lane never leaves "Fund your
     // wallet", however much the node pays in afterwards.
     void refreshBalancesIfStale();
     QElapsedTimer m_balancesSampled;
+    QStringList m_balanceFetchQueue;
     void setError(const QString& message);
     void refreshBlendRole();
     void refreshStake();
@@ -268,16 +278,20 @@ private:
     // this app — it was closed, reinstalled, or the node restarted past them.
     // One slot window per poll, resuming from the ledger's scanned slot.
     void catchUpClaims();
+    void catchUpStep();
+    void catchUpFinish();
     // Whether `candidate` is the block at `slot` with `parent`. NotThisBlock is
     // the node's answer (not found, or a different block) and is safe to give
     // up on after retries; Unavailable is anything else, and must be retried.
-    // Blocks in a nested event loop — check stillRunning after.
     enum class BlockCheck { Verified, NotThisBlock, Unavailable };
-    [[nodiscard]] BlockCheck checkBlockId(const QString& candidate, quint64 slot,
-                                          const QString& parent);
+    bool catchUpHandleResolvedBlock(qsizetype index, const QString& id, BlockCheck check,
+                                    QHash<QString, PendingBlock::TxClaim> claims);
+    void checkBlockIdAsync(const QString& candidate, quint64 slot, const QString& parent,
+                           quint64 runGeneration, std::function<void(BlockCheck)> callback);
     // Fetches events for queued blocks and records the claims that are ours.
-    // Driven from the status poll for the same reason refreshStake is.
+    // Driven asynchronously after status polls for the same reason refreshStake is.
     void drainClaimEvents();
+    void drainClaimEventsStep();
     void recordClaimsFrom(const QString& eventsJson, const PendingBlock& block);
     // Notes a claim this app just sent, so the views can say it is in flight
     // before the chain has anything to say about it. Takes the module's reply
@@ -286,6 +300,7 @@ private:
     // Opens the ledger once the node has said which chain it is on — the file
     // is discarded when that disagrees with what it was written against.
     void loadClaimLedger();
+    void finishLoadClaimLedger();
     void publishClaims();
     // Writes records and the pending queue together — they are one state, and a
     // queue that outlived its records would re-count what they already hold.
@@ -298,13 +313,15 @@ private:
     // previous chain's totals. Pairing it with the genesis block id makes the
     // identity actually unique to a chain.
     [[nodiscard]] QString chainIdentity();
-    void refreshGenesisId();
+    void refreshGenesisIdAsync();
     // TODO(logos-co/logos-liblogos#219): both of these go away when liblogos
     // publishes its per-module stats to modules. It already measures them — the
     // same figures Basecamp's Core Inspector shows — but only a host can read
     // them, so until then this resolves the node module's PID through
     // modules_state and samples it here with the library liblogos itself uses.
     void resolveNodePid();
+    void resolveNodePidAsync();
+    void applyNodePidReply(const QVariant& reply);
     void refreshResourceUsage();
     // Disk is NOT part of that TODO: nothing in the stack measures it, so this
     // stays once liblogos exposes CPU and memory.
@@ -517,6 +534,50 @@ private:
     // The switch was used this run, so the config no longer decides it. Without
     // this, the seed below would undo a stop the user had just asked for.
     bool m_autoClaimUserToggled = false;
+
+    // Monotonic generation incremented whenever the node leaves Running so late
+    // async replies from a previous run can never mutate state or clear the
+    // current run's in-flight flags.
+    quint64 m_runGeneration = 0;
+
+    // Per-subsystem in-flight guards for decoupled async background refreshes.
+    bool m_bgRefreshScheduled = false;
+    bool m_powStatusInFlight = false;
+    bool m_networkInFlight = false;
+    bool m_chainIdInFlight = false;
+    bool m_blendRoleInFlight = false;
+    bool m_stakeInFlight = false;
+    bool m_balancesInFlight = false;
+    bool m_catchUpInFlight = false;
+    bool m_drainClaimsInFlight = false;
+    bool m_diskScanInFlight = false;
+    bool m_pidLookupInFlight = false;
+    bool m_genesisIdInFlight = false;
+    bool m_genesisIdAttempted = false;
+    bool m_accountsRefreshInFlight = false;
+
+    struct CatchUpRawBlock {
+        QJsonObject block;
+        quint64 slot = 0;
+        QString id;
+        QString parent;
+    };
+    struct CatchUpState {
+        quint64 from = 0;
+        quint64 to = 0;
+        quint64 scannedTo = 0;
+        bool needWiderWindow = false;
+        QVector<CatchUpRawBlock> window;
+        qsizetype index = 0;
+        QSet<QString> knownBlocks;
+    };
+    std::unique_ptr<CatchUpState> m_catchUpState;
+
+    int m_drainFetched = 0;
+    bool m_drainChanged = false;
+
+    struct AsyncGuard;
+    std::shared_ptr<AsyncGuard> m_asyncGuard;
 
     static const QString BLOCKCHAIN_MODULE_NAME;
     // TODO(logos-co/logos-liblogos#219): only reached for the PID behind the
