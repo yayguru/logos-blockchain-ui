@@ -73,6 +73,48 @@ function Step([string]$s) { Write-Host ("==> " + $s) -ForegroundColor Cyan }
 function Info([string]$s) { Write-Host ("    " + $s) }
 function Fail([string]$s, [int]$code) { Write-Host ("ERROR: " + $s) -ForegroundColor Red; exit $code }
 function Sha([string]$p) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLower() }
+function Assert-SafeArchive([string]$tarExe, [string]$archive, [int]$failCode = 6) {
+  $tv = @(& $tarExe -tvzf $archive)
+  if ($LASTEXITCODE -ne 0) { Fail ("could not inspect archive " + $archive) $failCode }
+  if ($tv.Count -eq 0) { Fail ("archive is empty: " + $archive) $failCode }
+  foreach ($raw in $tv) {
+    $line = [string]$raw -replace '\r$', ''
+    if ($line -notmatch '^[-d][rwxstST-]{9}') {
+      Fail ("archive contains disallowed entry type (symlink, hardlink, device, or FIFO) in {0}: {1}" -f $archive, $line) $failCode
+    }
+  }
+  $tz = @(& $tarExe -tzf $archive)
+  if ($LASTEXITCODE -ne 0) { Fail ("could not list archive members in " + $archive) $failCode }
+  if ($tz.Count -ne $tv.Count) { Fail ("archive listing mismatch in " + $archive) $failCode }
+  foreach ($raw in $tz) {
+    $member = [string]$raw -replace '\r$', ''
+    if ([string]::IsNullOrWhiteSpace($member)) { Fail ("archive contains empty member path in " + $archive) $failCode }
+    if ($member -match '[\x00-\x1f]') { Fail ("archive contains control character in member path in {0}: {1}" -f $archive, $member) $failCode }
+    if ($member -match '^[/\\]') { Fail ("archive contains absolute or UNC member path in {0}: {1}" -f $archive, $member) $failCode }
+    if ($member -match '^[A-Za-z]:' -or $member -match ':') { Fail ("archive contains drive-prefixed or colon member path in {0}: {1}" -f $archive, $member) $failCode }
+    $segs = $member -split '[/\\]'
+    if ($segs -contains '..') { Fail ("archive contains path traversal segment '..' in {0}: {1}" -f $archive, $member) $failCode }
+  }
+}
+function Assert-NoReparsePoints([string]$root, [int]$failCode = 6) {
+  $rootItem = Get-Item -LiteralPath $root -Force
+  if (($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+    Fail ("unsafe reparse point in staging directory: {0}" -f $root) $failCode
+  }
+  $queue = New-Object 'System.Collections.Generic.Queue[string]'
+  $queue.Enqueue($root)
+  while ($queue.Count -gt 0) {
+    $dir = $queue.Dequeue()
+    foreach ($item in @(Get-ChildItem -LiteralPath $dir -Force)) {
+      if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+        Fail ("archive extracted a reparse point (symlink/junction): {0}" -f $item.FullName) $failCode
+      }
+      if ($item.PSIsContainer) {
+        $queue.Enqueue($item.FullName)
+      }
+    }
+  }
+}
 
 # ---- version helpers (semantic versions such as 0.4.1, 0.4.2-rc.1, 0.4.2) ----
 function Parse-Ver([string]$s) {
@@ -207,10 +249,12 @@ foreach ($pkg in $Packages) {
   } else {
     Fetch $pkg.Url $pkg.Sha256 $file
   }
+  Assert-SafeArchive $tar $file 6
   $x = Join-Path $stage $pkg.Name
   New-Item -ItemType Directory -Force -Path $x | Out-Null
   & $tar -xzf $file -C $x
   if ($LASTEXITCODE -ne 0) { Fail ("could not unpack " + $file) 6 }
+  Assert-NoReparsePoints $x 6
   $m = Get-Content -LiteralPath (Join-Path $x 'manifest.json') -Raw | ConvertFrom-Json
   if ($m.name -ne $pkg.Name) { Fail ("{0}: manifest names {1}" -f $file, $m.name) 6 }
   $variant = Join-Path $x 'variants\windows-x86_64'

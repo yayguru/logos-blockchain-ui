@@ -58,11 +58,13 @@ section 2 for you — see [One-click installer](#one-click-installer).
    After this signer is trusted, later updates use **Upgrade**, **Reinstall**, or **Settings → About → Update now**.
 5. If Windows Firewall asks about `logos_host.exe`, Cancel is fine; outgoing connections still work.
 
-   On Basecamp 0.4.2, steps 2–3 are refused (see the note above). Unpack the files instead, with Basecamp closed:
+   On Basecamp 0.4.2, steps 2–3 are refused (see the note above). Download `logos-blockchain-update.json` and `logos-blockchain-update.sig` from the UI release alongside the `.lgx` files and unpack them with Basecamp closed:
 
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File .\windows\Install-LgxDirect.ps1 -UserDir "$env:APPDATA\Logos\LogosBasecamp" -ModuleLgx .\blockchain_module-0.4.4-windows-x86_64.lgx -UiLgx .\blockchain_ui-0.4.1-windows-x86_64.lgx
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\windows\Install-LgxDirect.ps1 -UserDir "$env:APPDATA\Logos\LogosBasecamp" -ModuleLgx .\blockchain_module-0.4.4-windows-x86_64.lgx -UiLgx .\blockchain_ui-0.4.1-windows-x86_64.lgx -ManifestFile .\logos-blockchain-update.json
    ```
+
+   Alternatively, verify against the release's `SHA256SUMS` by passing `-Sha256 blockchain_module=<sha256>,blockchain_ui=<sha256>` instead of `-ManifestFile` (for local developer builds only, pass `-AllowUnsigned`).
 
 ## 3. First start
 

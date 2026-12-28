@@ -154,10 +154,13 @@ Prefer running from PowerShell directly?
 # Run the installer script directly (installs Basecamp 0.4.2 if missing/older + both packages):
 powershell -ExecutionPolicy Bypass -File .\Install-LogosBlockchain.ps1
 
-# Or install already-downloaded .lgx files directly into Basecamp 0.4.2:
+# Or install already-downloaded .lgx files directly into Basecamp 0.4.2
+# (requires -ManifestFile with its matching .sig from the UI release, or -Sha256 from SHA256SUMS):
 powershell -ExecutionPolicy Bypass -File .\windows\Install-LgxDirect.ps1 `
-  -Module .\blockchain_module-0.4.4-windows-x86_64.lgx `
-  -Ui .\blockchain_ui-0.4.1-windows-x86_64.lgx
+  -UserDir "$env:APPDATA\Logos\LogosBasecamp" `
+  -ModuleLgx .\blockchain_module-0.4.4-windows-x86_64.lgx `
+  -UiLgx .\blockchain_ui-0.4.1-windows-x86_64.lgx `
+  -ManifestFile .\logos-blockchain-update.json
 ```
 
 Full technical details (ports, mining threads, stake ageing, troubleshooting, and building from source): **[WINDOWS.md](WINDOWS.md)**.
