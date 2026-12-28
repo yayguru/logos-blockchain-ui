@@ -156,53 +156,60 @@ ColumnLayout {
             ]
         }
 
-        FieldLabel { text: qsTr("From") }
+        LabeledField {
+            label: qsTr("From")
 
-        AccountComboBox {
-            id: transferFromCombo
-            objectName: "transferFromCombo"
-            Layout.fillWidth: true
-            implicitHeight: 40
-            background: Rectangle {
-                radius: Theme.spacing.radiusSmall
-                color: Theme.palette.backgroundSecondary
-                border.width: 1
-                border.color: transferFromCombo.activeFocus
-                              ? Theme.palette.overlayOrange
-                              : Theme.palette.backgroundElevated
-            }
-            model: root.accountRows
-            address: root.fromAddress
-            onPicked: function(address) { root.fromAddress = address }
-            placeholderText: qsTr("From account")
-            enabled: !d.reviewing
-            editable: false
+            AccountComboBox {
+                id: transferFromCombo
+                objectName: "transferFromCombo"
+                Layout.fillWidth: true
+                implicitHeight: 40
+                background: Rectangle {
+                    radius: Theme.spacing.radiusSmall
+                    color: Theme.palette.backgroundSecondary
+                    border.width: 1
+                    border.color: transferFromCombo.activeFocus
+                                  ? Theme.palette.overlayOrange
+                                  : Theme.palette.backgroundElevated
+                }
+                model: root.accountRows
+                address: root.fromAddress
+                onPicked: function(address) { root.fromAddress = address }
+                accessibleLabel: qsTr("From")
+                placeholderText: qsTr("From account")
+                enabled: !d.reviewing
+                editable: false
 
-            delegate: LogosItemDelegate {
-                required property var modelData
-                required property int index
-                width: transferFromCombo.width
-                implicitHeight: Math.max(
-                    36, implicitContentHeight + topPadding + bottomPadding)
-                highlighted: transferFromCombo.highlightedIndex === index
-                contentItem: AccountSummary {
-                    keyName: modelData.name || ""
-                    roleLabel: modelData.roleLabel || ""
-                    address: modelData.address || ""
-                    balance: root.balanceOf(modelData.address)
+                delegate: LogosItemDelegate {
+                    required property var modelData
+                    required property int index
+                    width: transferFromCombo.width
+                    implicitHeight: Math.max(
+                        36, implicitContentHeight + topPadding + bottomPadding)
+                    highlighted: transferFromCombo.highlightedIndex === index
+                    contentItem: AccountSummary {
+                        keyName: modelData.name || ""
+                        roleLabel: modelData.roleLabel || ""
+                        address: modelData.address || ""
+                        balance: root.balanceOf(modelData.address)
+                    }
                 }
             }
         }
 
-        FieldLabel { text: qsTr("To"); Layout.topMargin: Theme.spacing.small }
+        LabeledField {
+            Layout.topMargin: Theme.spacing.small
+            label: qsTr("To")
+            accessibleLabel: qsTr("Recipient wallet key")
 
-        LogosTextField {
-            id: transferToField
-            objectName: "transferToField"
-            Layout.fillWidth: true
-            placeholderText: qsTr("Paste the recipient's wallet key (64 hex characters)")
-            enabled: !d.reviewing
-            Accessible.name: qsTr("Recipient wallet key")
+            LogosTextField {
+                id: transferToField
+                objectName: "transferToField"
+                Layout.fillWidth: true
+                placeholderText: qsTr("Paste the recipient's wallet key (64 hex characters)")
+                enabled: !d.reviewing
+                Accessible.name: qsTr("Recipient wallet key")
+            }
         }
 
         StatusLine {
@@ -212,28 +219,30 @@ ColumnLayout {
                   : root.toError.length > 0 ? qsTr(root.toError) : qsTr("Valid wallet key")
         }
 
-        RowLayout {
-            Layout.fillWidth: true
+        LabeledField {
             Layout.topMargin: Theme.spacing.small
-            FieldLabel { text: qsTr("Amount (%1)").arg(Units.SYMBOL) }
-            LogosText {
-                objectName: "transferAvailable"
-                Layout.alignment: Qt.AlignRight
-                visible: text.length > 0
-                text: Units.format(root.fromBalance).length > 0
-                      ? qsTr("Available: %1").arg(Units.format(root.fromBalance)) : ""
-                font.pixelSize: Theme.typography.secondaryText
-                color: Theme.palette.textSecondary
-            }
-        }
+            label: qsTr("Amount (%1)").arg(Units.SYMBOL)
+            accessibleLabel: qsTr("Amount")
+            labelTrailing: [
+                LogosText {
+                    objectName: "transferAvailable"
+                    Layout.alignment: Qt.AlignRight
+                    visible: text.length > 0
+                    text: Units.format(root.fromBalance).length > 0
+                          ? qsTr("Available: %1").arg(Units.format(root.fromBalance)) : ""
+                    font.pixelSize: Theme.typography.secondaryText
+                    color: Theme.palette.textSecondary
+                }
+            ]
 
-        LogosTextField {
-            id: transferAmountField
-            objectName: "transferAmountField"
-            Layout.fillWidth: true
-            enabled: !d.reviewing
-            Accessible.name: qsTr("Amount")
-            placeholderText: qsTr("0.001 or 0,001")
+            LogosTextField {
+                id: transferAmountField
+                objectName: "transferAmountField"
+                Layout.fillWidth: true
+                enabled: !d.reviewing
+                Accessible.name: qsTr("Amount")
+                placeholderText: qsTr("0.001 or 0,001")
+            }
         }
 
         LogosText {
@@ -351,9 +360,11 @@ ColumnLayout {
                         id: confirmSwitch
                         objectName: "transferConfirmSwitch"
                         checked: false
+                        Accessible.labelledBy: confirmSwitchLabel
                         Accessible.name: qsTr("I checked the recipient and amount")
                     }
                     LogosText {
+                        id: confirmSwitchLabel
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         text: qsTr("I checked the recipient and amount. A transfer cannot be undone.")
@@ -412,11 +423,5 @@ ColumnLayout {
             ]
         }
     }
-    }
-
-    component FieldLabel: LogosText {
-        Layout.fillWidth: true
-        font.pixelSize: Theme.typography.secondaryText
-        color: Theme.palette.textSecondary
     }
 }

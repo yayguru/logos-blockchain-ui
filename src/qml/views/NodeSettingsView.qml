@@ -137,30 +137,18 @@ ColumnLayout {
                 }
             }
 
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Theme.spacing.small
-
-                LogosText {
-                    Accessible.name: text
-                    text: qsTr("User Config")
-                    color: Theme.palette.text
-                    font.pixelSize: Theme.typography.secondaryText
-                    font.weight: Theme.typography.weightMedium
-                }
-
-                Item { Layout.fillWidth: true }
-
-                // Copies the full path, not the elided display string.
-                LogosCopyButton {
-                    visible: root.userConfig.length > 0
-                    value: root.userConfig
-                }
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Theme.spacing.small
+            LabeledField {
+                label: qsTr("User Config")
+                labelColor: Theme.palette.text
+                labelWeight: Theme.typography.weightMedium
+                targetControl: userConfigField
+                labelTrailing: [
+                    // Copies the full path, not the elided display string.
+                    LogosCopyButton {
+                        visible: root.userConfig.length > 0
+                        value: root.userConfig
+                    }
+                ]
 
                 LogosTextField {
                     id: userConfigField
@@ -171,18 +159,18 @@ ColumnLayout {
                     text: root.userConfig
                 }
 
-                Connections {
-                    target: userConfigField.textInput
-                    function onEditingFinished() {
-                        root.userConfigSelected(userConfigField.text.trim())
-                    }
-                }
-
                 LogosButton {
                     objectName: "settingsBrowseUserConfigButton"
                     enabled: root.canChange
                     text: qsTr("Browse")
                     onClicked: userConfigFileDialog.open()
+                }
+            }
+
+            Connections {
+                target: userConfigField.textInput
+                function onEditingFinished() {
+                    root.userConfigSelected(userConfigField.text.trim())
                 }
             }
 
@@ -195,30 +183,18 @@ ColumnLayout {
                 font.pixelSize: Theme.typography.secondaryText
             }
 
-            RowLayout {
+            LabeledField {
                 Layout.topMargin: Theme.spacing.small
-                Layout.fillWidth: true
-                spacing: Theme.spacing.small
-
-                LogosText {
-                    Accessible.name: text
-                    text: qsTr("Deployment Config")
-                    color: Theme.palette.text
-                    font.pixelSize: Theme.typography.secondaryText
-                    font.weight: Theme.typography.weightMedium
-                }
-
-                Item { Layout.fillWidth: true }
-
-                LogosCopyButton {
-                    visible: root.deploymentConfig.length > 0
-                    value: root.deploymentConfig
-                }
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Theme.spacing.small
+                label: qsTr("Deployment Config")
+                labelColor: Theme.palette.text
+                labelWeight: Theme.typography.weightMedium
+                targetControl: deploymentField
+                labelTrailing: [
+                    LogosCopyButton {
+                        visible: root.deploymentConfig.length > 0
+                        value: root.deploymentConfig
+                    }
+                ]
 
                 LogosTextField {
                     id: deploymentField
@@ -229,18 +205,18 @@ ColumnLayout {
                     text: root.deploymentConfig
                 }
 
-                Connections {
-                    target: deploymentField.textInput
-                    function onEditingFinished() {
-                        root.deploymentConfigSelected(deploymentField.text.trim())
-                    }
-                }
-
                 LogosButton {
                     objectName: "settingsBrowseDeploymentButton"
                     enabled: root.canChange
                     text: qsTr("Browse")
                     onClicked: deploymentConfigFileDialog.open()
+                }
+            }
+
+            Connections {
+                target: deploymentField.textInput
+                function onEditingFinished() {
+                    root.deploymentConfigSelected(deploymentField.text.trim())
                 }
             }
 

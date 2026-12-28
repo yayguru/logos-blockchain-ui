@@ -6,6 +6,7 @@ import QtCore
 import Logos.Theme
 import Logos.Controls
 
+import "../controls"
 import "OnboardingPaths.js" as OnboardingPaths
 
 import "infoContent.js" as InfoContent
@@ -116,18 +117,12 @@ ColumnLayout {
         onPicked: d.custom = true
     }
 
-    RowLayout {
-        Layout.fillWidth: true
+    LabeledField {
         Layout.topMargin: Theme.spacing.small
         visible: d.custom
-        spacing: Theme.spacing.medium
-
-        LogosText {
-            Layout.preferredWidth: 110
-            text: qsTr("Deployment")
-            color: Theme.palette.textSecondary
-            font.pixelSize: Theme.typography.secondaryText
-        }
+        orientation: Qt.Horizontal
+        labelWidth: 110
+        label: qsTr("Deployment")
 
         LogosTextField {
             id: customDeploymentField
@@ -152,6 +147,7 @@ ColumnLayout {
         spacing: Theme.spacing.small
 
         LogosText {
+            id: bootstrapPeersLabel
             text: qsTr("Bootstrap peers")
             color: Theme.palette.text
             font.pixelSize: Theme.typography.secondaryText
@@ -189,6 +185,8 @@ ColumnLayout {
             placeholderText: qsTr("/ip4/…/udp/3000/quic-v1/p2p/12D3KooW…")
             font.family: Theme.typography.mono
             font.pixelSize: Theme.typography.secondaryText
+            Accessible.labelledBy: bootstrapPeersLabel
+            Accessible.name: bootstrapPeersLabel.text
         }
     }
 

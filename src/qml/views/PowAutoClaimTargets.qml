@@ -201,6 +201,7 @@ ColumnLayout {
             id: accountCombo
             objectName: root.handlePrefix + "AccountCombo"
             Layout.preferredWidth: d.accountColumnWidth
+            accessibleLabel: qsTr("Auto-claim target account")
             placeholderText: qsTr("Account…")
             model: root.accounts
             address: d.pendingAccount
@@ -208,6 +209,7 @@ ColumnLayout {
         }
 
         LogosText {
+            id: noCapLabel
             text: qsTr("No cap")
             color: Theme.palette.textSecondary
             font.pixelSize: Theme.typography.secondaryText
@@ -217,6 +219,8 @@ ColumnLayout {
             id: noCapSwitch
             objectName: root.handlePrefix + "NoCapSwitch"
             checked: false
+            Accessible.labelledBy: noCapLabel
+            Accessible.name: noCapLabel.text
         }
 
         LogosTextField {
@@ -226,6 +230,7 @@ ColumnLayout {
             visible: !noCapSwitch.checked
             text: Units.formatPlain(root.defaultThreshold)
             placeholderText: qsTr("Target balance (%1)").arg(Units.SYMBOL)
+            Accessible.name: qsTr("Target balance (%1)").arg(Units.SYMBOL)
             validator: RegularExpressionValidator {
                 regularExpression: Units.inputRegExp(Qt.locale())
             }

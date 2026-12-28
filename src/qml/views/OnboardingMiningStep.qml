@@ -78,6 +78,7 @@ ColumnLayout {
                 spacing: Theme.spacing.small
 
                 LogosText {
+                    id: autoClaimTitle
                     text: qsTr("Claim mined rewards automatically")
                     color: Theme.palette.text
                     font.pixelSize: Theme.typography.primaryText
@@ -96,6 +97,8 @@ ColumnLayout {
                     id: autoClaimSwitch
                     objectName: "onboardingAutoClaimSwitch"
                     checked: true
+                    Accessible.labelledBy: autoClaimTitle
+                    Accessible.name: autoClaimTitle.text
                 }
             }
 

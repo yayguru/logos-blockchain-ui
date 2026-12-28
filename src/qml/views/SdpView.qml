@@ -112,7 +112,9 @@ ColumnLayout {
                         onClicked: { d.pending = true; root.statusRequested("snapshot", "") }
                     }
                 }
-                RowLayout {
+                LabeledField {
+                    label: qsTr("Service type (optional)")
+
                     LogosTextField {
                         id: serviceTypeField
                         Layout.fillWidth: true
@@ -131,17 +133,17 @@ ColumnLayout {
             ColumnLayout {
                 visible: d.tab === 1 || d.tab === 2
                 Layout.fillWidth: true
-                LogosText {
-                    text: d.tab === 1 ? qsTr("Declaration JSON (same schema as POST /sdp/declaration)")
-                                      : qsTr("Activity metadata JSON (same schema as POST /sdp/activity)")
-                    wrapMode: Text.WordWrap
-                    Layout.fillWidth: true
-                }
-                LogosTextArea {
-                    id: bodyArea
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 180
-                    wrapMode: TextEdit.Wrap
+                LabeledField {
+                    label: d.tab === 1 ? qsTr("Declaration JSON (same schema as POST /sdp/declaration)")
+                                       : qsTr("Activity metadata JSON (same schema as POST /sdp/activity)")
+                    labelColor: Theme.palette.text
+
+                    LogosTextArea {
+                        id: bodyArea
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 180
+                        wrapMode: TextEdit.Wrap
+                    }
                 }
                 RowLayout {
                     LogosButton {
@@ -168,8 +170,12 @@ ColumnLayout {
             ColumnLayout {
                 visible: d.tab === 3
                 Layout.fillWidth: true
-                LogosText { text: qsTr("Declaration id to withdraw"); color: Theme.palette.text }
-                LogosTextField { id: declarationIdField; Layout.fillWidth: true; placeholderText: "64 hex characters" }
+                LabeledField {
+                    label: qsTr("Declaration id to withdraw")
+                    labelColor: Theme.palette.text
+
+                    LogosTextField { id: declarationIdField; Layout.fillWidth: true; placeholderText: "64 hex characters" }
+                }
                 RowLayout {
                     LogosButton {
                         text: qsTr("Validate (dry-run)")
@@ -186,8 +192,14 @@ ColumnLayout {
 
             RowLayout {
                 visible: d.tab !== 0
-                LogosSwitch { id: confirmBox; checked: false }
+                LogosSwitch {
+                    id: confirmBox
+                    checked: false
+                    Accessible.labelledBy: confirmLabel
+                    Accessible.name: confirmLabel.text
+                }
                 LogosText {
+                    id: confirmLabel
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
                     text: qsTr("I understand this submits an SDP transaction to the network.")

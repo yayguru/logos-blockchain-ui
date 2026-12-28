@@ -280,6 +280,7 @@ ColumnLayout {
                 }
                 Item { Layout.fillWidth: true }
                 LogosText {
+                    id: allCoresLabel
                     Accessible.name: text
                     text: qsTr("All cores")
                     font.pixelSize: Theme.typography.secondaryText
@@ -289,6 +290,8 @@ ColumnLayout {
                     id: allCoresSwitch
                     objectName: "allCoresSwitch"
                     checked: root.currentThreads === "auto"
+                    Accessible.labelledBy: allCoresLabel
+                    Accessible.name: qsTr("Use all CPU cores")
                 }
                 LogosButton {
                     objectName: "threadsMinusButton"
@@ -490,6 +493,7 @@ ColumnLayout {
         spacing: Theme.spacing.small
 
         LogosText {
+            id: autoClaimLabel
             Accessible.name: text
             text: qsTr("Auto-claim")
             font.pixelSize: Theme.typography.subtitleText
@@ -521,6 +525,8 @@ ColumnLayout {
             objectName: "autoClaimSwitch"
             checked: root.autoClaimArmed
             enabled: root.nodeRunning && (root.chainOnline || root.powStatusKnown)
+            Accessible.labelledBy: autoClaimLabel
+            Accessible.name: autoClaimLabel.text
             onToggled: {
                 if (checked && (root.noAutoClaimTargets || root.autoClaimSelfDisarmed)) {
                     autoClaimSwitch.checked = Qt.binding(function() { return root.autoClaimArmed })
@@ -710,9 +716,8 @@ ColumnLayout {
             color: Theme.palette.textSecondary
         }
 
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Theme.spacing.small
+        LabeledField {
+            label: qsTr("Claim to account")
 
             AccountComboBox {
                 id: accountCombo
@@ -721,6 +726,7 @@ ColumnLayout {
                 enabled: root.nodeRunning && !root.claimBusy
                 model: root.accounts
                 address: root.claimAccount
+                accessibleLabel: qsTr("Claim to account")
                 onPicked: function(address) { root.claimAccount = address }
                 displayText: currentIndex >= 0 ? currentText : qsTr("Pick the account to pay")
             }

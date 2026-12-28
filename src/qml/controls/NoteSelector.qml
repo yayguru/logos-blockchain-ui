@@ -122,6 +122,9 @@ ColumnLayout {
 
                 LogosCheckbox {
                     checked: model.selected
+                    Accessible.name: qsTr("Select note %1, value %2")
+                                     .arg(model.noteId)
+                                     .arg(Units.format(model.value))
                     onClicked: {
                         notesModel.setProperty(index, "selected", checked)
                         root.recompute()

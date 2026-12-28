@@ -419,19 +419,22 @@ ColumnLayout {
                 onCopyToClipboard: (text) => root.copyToClipboard(text)
             }
 
-            FieldLabel { text: qsTr("From") }
-            LogosComboBox {
-                id: fromCombo
-                objectName: "lezFromCombo"
-                Layout.fillWidth: true
-                implicitHeight: 40
-                model: root.accountRows
-                textRole: "label"
-                valueRole: "address"
-                enabled: d.phase === 0 || d.phase === 4
-                onModelChanged: {
-                    if (count > 0 && currentIndex < 0)
-                        currentIndex = 0
+            LabeledField {
+                label: qsTr("From")
+
+                LogosComboBox {
+                    id: fromCombo
+                    objectName: "lezFromCombo"
+                    Layout.fillWidth: true
+                    implicitHeight: 40
+                    model: root.accountRows
+                    textRole: "label"
+                    valueRole: "address"
+                    enabled: d.phase === 0 || d.phase === 4
+                    onModelChanged: {
+                        if (count > 0 && currentIndex < 0)
+                            currentIndex = 0
+                    }
                 }
             }
 
@@ -450,8 +453,9 @@ ColumnLayout {
                                               : qsTr("Deposits name the recipient by account id and are credited after L1 finality (hours)."))
                                : qsTr("Checking which LEZ version the RPC runs…"))
             }
-            RowLayout {
-                Layout.fillWidth: true
+            LabeledField {
+                label: qsTr("LEZ RPC URL (optional)")
+
                 LogosTextField {
                     id: rpcField
                     objectName: "lezRpcField"
@@ -467,17 +471,21 @@ ColumnLayout {
                 }
             }
 
-            FieldLabel { text: d.v04 ? qsTr("LEZ recipient: account id (base58) or public key (64 hex)")
-                                     : qsTr("LEZ recipient account (base58) or public key (64 hex)") }
-            LogosTextField {
-                id: recipientField
-                objectName: "lezRecipientField"
-                Layout.fillWidth: true
-                placeholderText: d.v04 ? qsTr("Paste the LEZ account id (44 characters), or its public key (64 hex)")
-                                       : qsTr("e.g. 7JSTY… (44 characters)")
-                enabled: d.phase === 0 || d.phase === 4
-                Accessible.name: qsTr("LEZ recipient account id or public key")
-                onTextChanged: recipientCheck.restart()
+            LabeledField {
+                label: d.v04 ? qsTr("LEZ recipient: account id (base58) or public key (64 hex)")
+                             : qsTr("LEZ recipient account (base58) or public key (64 hex)")
+                accessibleLabel: qsTr("LEZ recipient account id or public key")
+
+                LogosTextField {
+                    id: recipientField
+                    objectName: "lezRecipientField"
+                    Layout.fillWidth: true
+                    placeholderText: d.v04 ? qsTr("Paste the LEZ account id (44 characters), or its public key (64 hex)")
+                                           : qsTr("e.g. 7JSTY… (44 characters)")
+                    enabled: d.phase === 0 || d.phase === 4
+                    Accessible.name: qsTr("LEZ recipient account id or public key")
+                    onTextChanged: recipientCheck.restart()
+                }
             }
             Timer { id: recipientCheck; interval: 300; onTriggered: d.checkRecipient() }
             // While the backend reads L1 deposits, ask again every few seconds.
@@ -513,24 +521,27 @@ ColumnLayout {
                 Accessible.name: text
             }
 
-            RowLayout {
-                Layout.fillWidth: true
-                FieldLabel { text: qsTr("Amount (%1)").arg(Units.SYMBOL) }
-                LogosText {
-                    visible: text.length > 0
-                    text: Units.format(d.fromBalance()).length > 0
-                          ? qsTr("Available: %1").arg(Units.format(d.fromBalance())) : ""
-                    font.pixelSize: Theme.typography.secondaryText
-                    color: Theme.palette.textSecondary
+            LabeledField {
+                label: qsTr("Amount (%1)").arg(Units.SYMBOL)
+                accessibleLabel: qsTr("Amount")
+                labelTrailing: [
+                    LogosText {
+                        visible: text.length > 0
+                        text: Units.format(d.fromBalance()).length > 0
+                              ? qsTr("Available: %1").arg(Units.format(d.fromBalance())) : ""
+                        font.pixelSize: Theme.typography.secondaryText
+                        color: Theme.palette.textSecondary
+                    }
+                ]
+
+                LogosTextField {
+                    id: amountField
+                    objectName: "lezAmountField"
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("0.001 or 0,001")
+                    enabled: d.phase === 0 || d.phase === 4
+                    Accessible.name: qsTr("Amount")
                 }
-            }
-            LogosTextField {
-                id: amountField
-                objectName: "lezAmountField"
-                Layout.fillWidth: true
-                placeholderText: qsTr("0.001 or 0,001")
-                enabled: d.phase === 0 || d.phase === 4
-                Accessible.name: qsTr("Amount")
             }
             LogosText {
                 objectName: "lezAmountHint"
@@ -544,18 +555,19 @@ ColumnLayout {
                 wrapMode: Text.WordWrap
             }
 
-            FieldLabel {
-                text: root.lezChannelId.length
-                      ? qsTr("LEZ channel (from this build: %1). Leave empty to use it.").arg(root.lezChannelId)
-                      : qsTr("LEZ channel id (64 hex)")
-                wrapMode: Text.WrapAnywhere
-            }
-            LogosTextField {
-                id: channelField
-                objectName: "lezChannelField"
-                Layout.fillWidth: true
-                placeholderText: root.lezChannelId.length ? root.lezChannelId : qsTr("64 hex characters")
-                enabled: d.phase === 0 || d.phase === 4
+            LabeledField {
+                label: root.lezChannelId.length
+                       ? qsTr("LEZ channel (from this build: %1). Leave empty to use it.").arg(root.lezChannelId)
+                       : qsTr("LEZ channel id (64 hex)")
+                labelWrapMode: Text.WrapAnywhere
+
+                LogosTextField {
+                    id: channelField
+                    objectName: "lezChannelField"
+                    Layout.fillWidth: true
+                    placeholderText: root.lezChannelId.length ? root.lezChannelId : qsTr("64 hex characters")
+                    enabled: d.phase === 0 || d.phase === 4
+                }
             }
 
             RowLayout {
@@ -646,9 +658,11 @@ ColumnLayout {
                             id: confirmSwitch
                             objectName: "lezConfirmSwitch"
                             checked: false
+                            Accessible.labelledBy: confirmSwitchLabel
                             Accessible.name: qsTr("I checked the LEZ account and amount")
                         }
                         LogosText {
+                            id: confirmSwitchLabel
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
                             text: d.toLez ? qsTr("I checked the LEZ account and amount. A deposit cannot be undone from here.")
@@ -738,11 +752,5 @@ ColumnLayout {
                 chain: root.chain
             }
         }
-    }
-
-    component FieldLabel: LogosText {
-        Layout.fillWidth: true
-        font.pixelSize: Theme.typography.secondaryText
-        color: Theme.palette.textSecondary
     }
 }

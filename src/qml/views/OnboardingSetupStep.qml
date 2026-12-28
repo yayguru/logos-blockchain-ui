@@ -6,6 +6,7 @@ import QtCore
 import Logos.Theme
 import Logos.Controls
 
+import "../controls"
 import "OnboardingPaths.js" as OnboardingPaths
 
 // Step 1: where the config comes from. The only question on this screen,
@@ -69,16 +70,10 @@ ColumnLayout {
             font.weight: Theme.typography.weightMedium
         }
 
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Theme.spacing.medium
-
-            LogosText {
-                Layout.preferredWidth: 110
-                text: qsTr("User config")
-                color: Theme.palette.textSecondary
-                font.pixelSize: Theme.typography.secondaryText
-            }
+        LabeledField {
+            orientation: Qt.Horizontal
+            labelWidth: 110
+            label: qsTr("User config")
 
             LogosTextField {
                 id: userConfigField
@@ -96,16 +91,10 @@ ColumnLayout {
             }
         }
 
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Theme.spacing.medium
-
-            LogosText {
-                Layout.preferredWidth: 110
-                text: qsTr("Deployment")
-                color: Theme.palette.textSecondary
-                font.pixelSize: Theme.typography.secondaryText
-            }
+        LabeledField {
+            orientation: Qt.Horizontal
+            labelWidth: 110
+            label: qsTr("Deployment")
 
             LogosTextField {
                 id: deploymentField
